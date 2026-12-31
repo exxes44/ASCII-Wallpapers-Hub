@@ -84,6 +84,114 @@
     return lo + Math.random() * (hi - lo);
   }
 
+  function normalizeHex(val) {
+    if (val === null || val === undefined) return "";
+    var s = String(val).trim();
+    if (!s) return "";
+    if (s.charAt(0) === "#") s = s.slice(1);
+    if (/^[0-9a-fA-F]{3}$/.test(s)) {
+      s = s.charAt(0) + s.charAt(0) + s.charAt(1) + s.charAt(1) + s.charAt(2) + s.charAt(2);
+    }
+    if (!/^[0-9a-fA-F]{6}$/.test(s)) return null;
+    return "#" + s.toLowerCase();
+  }
+
+  function hexToRgb01(hex) {
+    var h = hex.charAt(0) === "#" ? hex.slice(1) : hex;
+    return [
+      parseInt(h.slice(0, 2), 16) / 255.0,
+      parseInt(h.slice(2, 4), 16) / 255.0,
+      parseInt(h.slice(4, 6), 16) / 255.0
+    ];
+  }
+
+  function rgb01ToHex(rgb) {
+    function ch(v) {
+      var n = clamp(Math.round(v * 255), 0, 255);
+      return (n < 16 ? "0" : "") + n.toString(16);
+    }
+    return "#" + ch(rgb[0]) + ch(rgb[1]) + ch(rgb[2]);
+  }
+
+  function rgbToHsv(r, g, b) {
+    var max = Math.max(r, g, b);
+    var min = Math.min(r, g, b);
+    var d = max - min;
+    var h = 0.0;
+    var s = max === 0 ? 0.0 : d / max;
+    var v = max;
+    if (d !== 0) {
+      if (max === r) {
+        h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+      } else if (max === g) {
+        h = ((b - r) / d + 2) / 6;
+      } else {
+        h = ((r - g) / d + 4) / 6;
+      }
+    }
+    return [h, s, v];
+  }
+
+  function hsvToRgb(h, s, v) {
+    h = ((h % 1.0) + 1.0) % 1.0;
+    s = clamp(s, 0.0, 1.0);
+    v = clamp(v, 0.0, 1.0);
+    var i = Math.floor(h * 6);
+    var f = h * 6 - i;
+    var p = v * (1 - s);
+    var q = v * (1 - f * s);
+    var t = v * (1 - (1 - f) * s);
+    switch (i % 6) {
+      case 0: return [v, t, p];
+      case 1: return [q, v, p];
+      case 2: return [p, v, t];
+      case 3: return [p, q, v];
+      case 4: return [t, p, v];
+      default: return [v, p, q];
+    }
+  }
+
+  // Derive a vivid, hue-accurate 5-stop eye palette from any #RRGGBB hex color
+  function deriveCustomPalette(hex) {
+    var rgb = hexToRgb01(hex);
+    var hsv = rgbToHsv(rgb[0], rgb[1], rgb[2]);
+    var h = hsv[0];
+    var s = hsv[1];
+    var v = hsv[2];
+
+    var isAchromatic = s < 0.14;
+    if (isAchromatic) {
+      // Ice white / bone / ghost silver — crisp contrast across all 5 stops
+      var tintS = clamp(s, 0.0, 0.14);
+      var peakV = clamp(Math.max(v, 0.84), 0.84, 1.0);
+      return {
+        title: "CUSTOM " + hex.toUpperCase(),
+        dark: hsvToRgb(h, clamp(tintS * 1.3, 0.0, 0.18), peakV * 0.42),
+        mid: hsvToRgb(h, tintS, peakV * 0.82),
+        bright: hsvToRgb(h, tintS * 0.75, peakV * 0.96),
+        sclera: hsvToRgb(h, tintS * 0.45, 1.0),
+        spec: [1.0, 1.0, 1.0]
+      };
+    }
+
+    // Vivid chromatic pick: keep exact hue, boost low-value picks so they glow like phosphor,
+    // and separate dark/mid/bright/sclera/spec cleanly so veins, iris crypts & highlights pop!
+    var effS = clamp(Math.max(s, 0.74), 0.74, 1.0);
+    var baseV = clamp(Math.max(v, 0.78), 0.78, 1.0);
+    // Subtle warm/bright sclera tint so vivid mid-hue iris & dark veins stand out crisply
+    var scleraS = clamp(effS * 0.44, 0.22, 0.56);
+    var brightS = clamp(effS * 0.85, 0.58, 0.94);
+
+    return {
+      title: "CUSTOM " + hex.toUpperCase(),
+      dark: hsvToRgb(h, clamp(effS * 1.05, 0.0, 1.0), clamp(baseV * 0.52, 0.34, 0.56)),
+      mid: hsvToRgb(h, effS, clamp(baseV * 0.95, 0.76, 0.98)),
+      bright: hsvToRgb(h, brightS, 1.0),
+      sclera: hsvToRgb(h, scleraS, 1.0),
+      spec: hsvToRgb(h, clamp(effS * 0.09, 0.0, 0.12), 1.0)
+    };
+  }
+
   // =========================================================================
   // WebGL2 Shaders
   // =========================================================================
@@ -307,8 +415,9 @@ float evalVeins(vec2 localXY, float irisR) {
   return clamp(total, 0.0, 1.0);
 }
 
-// --- Evaluate Eye Color (rgb) + True Optical ASCII Density (a) at a Single Eye-Space Point ---
-vec4 evalEye(vec2 p, float cellHash) {
+// --- Evaluate Eye Color (rgb) + True Optical ASCII Density (a) + Pupil Occlusion (out) ---
+vec4 evalEye(vec2 p, float cellHash, out float pupilOcc) {
+  pupilOcc = 0.0;
   float W = 1.08;
   float nx = clamp(p.x / W, -1.0, 1.0);
 
@@ -531,10 +640,11 @@ vec4 evalEye(vec2 p, float cellHash) {
     irisCol = mix(irisCol, max(irisCol, coronaCol), coronaAmt);
     irisDen = max(irisDen, coronaAmt * 0.98);
 
-    // Pitch-black pupil / vertical slit interior
+    // Pitch-black pupil / vertical slit interior (keep pitch-black even on custom colored backgrounds!)
     float pupilMask = 1.0 - smoothstep(-0.004, 0.007, dPupil);
     irisCol = mix(irisCol, vec3(0.0), pupilMask);
     irisDen *= (1.0 - pupilMask);
+    pupilOcc = pupilMask * irisMask * openMask;
 
     // Composite iris over sclera
     eyeCol = mix(scleraCol, irisCol, irisMask);
@@ -746,7 +856,8 @@ void main() {
   p /= max(0.25, fit * u_scale);
 
   float cellHash = hash21(sampleIdx);
-  vec4 eyeRes = evalEye(p, cellHash);
+  float pupilOcc = 0.0;
+  vec4 eyeRes = evalEye(p, cellHash, pupilOcc);
   vec3 col = eyeRes.rgb;
   float energy = eyeRes.a;
 
@@ -810,9 +921,9 @@ void main() {
     }
   }
 
-  // Clean pure #000000 black background cutoff
+  // Clean background / pitch-black pupil cutoff (alpha carries pupil occlusion into bloom composite pass!)
   if (energy < 0.042 && emberCharOverride < 0.0) {
-    fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    fragColor = vec4(0.0, 0.0, 0.0, pupilOcc);
     return;
   }
 
@@ -852,12 +963,12 @@ void main() {
   float phosphorFloor = (1.0 - isEmber) * smoothstep(0.45, 0.96, energy) * 0.092;
   vec3 outCol = vividCol * clamp((glyphAlpha * 1.62 + phosphorFloor) * (0.86 + 0.14 * rowGap), 0.0, 1.0);
 
-  fragColor = vec4(outCol, 1.0);
+  fragColor = vec4(outCol, pupilOcc);
 }
 `;
 
   // Post-process Hue-Preserving Emissive Phosphor Bloom Shader
-  // Keeps ASCII characters tack-sharp AND strictly preserves pure scarlet-red hue (zero yellow/orange shift!)
+  // Keeps ASCII characters tack-sharp, preserves exact hue, and composites cleanly onto any custom u_bgColor!
   var BLOOM_FRAGMENT_SRC = `#version 300 es
 precision highp float;
 
@@ -869,9 +980,12 @@ uniform vec2 u_texel;
 uniform float u_glitch;
 uniform float u_rage;
 uniform float u_time;
+uniform vec3 u_bgColor;
 
 void main() {
-  vec3 base = texture(u_scene, v_uv).rgb;
+  vec4 sample0 = texture(u_scene, v_uv);
+  vec3 base = sample0.rgb;
+  float pupilOcc = sample0.a;
 
   // Subtle horizontal CRT signal ghosting during active glitch bursts OR furious rage tremors (0 when calm)
   float tremorSplit = max(u_glitch, u_rage * 0.48 * (0.5 + 0.5 * sin(u_time * 31.0)));
@@ -883,7 +997,7 @@ void main() {
     base = mix(base, vec3(max(base.r, ghostL.r * 1.06), base.g * 0.85 + ghostR.g * 0.35, max(base.b, ghostR.b * 1.1)), 0.42 * tremorSplit);
   }
 
-  // Dual-radius 16-tap circular phosphor bloom (tight crisp glow + soft crimson CRT aura)
+  // Dual-radius 16-tap circular phosphor bloom (tight crisp glow + soft CRT aura)
   vec3 innerGlow = vec3(0.0);
   vec3 outerGlow = vec3(0.0);
 
@@ -905,9 +1019,14 @@ void main() {
 
   vec3 bloom = innerGlow * (0.42 + 0.15 * u_rage) + outerGlow * (0.24 + 0.10 * u_rage);
 
+  // Seamless custom background compositing:
+  // - When u_bgColor is #000000, bgLayer is pure vec3(0.0) (bit-for-bit identical to default obsidian black!)
+  // - When custom u_bgColor is chosen, void & soft eyelid edges blend cleanly into u_bgColor while pupil stays pitch-black!
+  vec3 bgLayer = mix(u_bgColor, u_bgColor * 0.06, pupilOcc);
+  vec3 emissive = base * 1.42 + bloom * (1.0 - pupilOcc * 0.65);
+
   // Hue-preserving additive emissive composite!
-  // Scaling proportionally by max-channel prevents R from clipping before G, guaranteeing pure blazing crimson-scarlet!
-  vec3 combined = base * 1.42 + bloom;
+  vec3 combined = bgLayer + emissive;
   float peak = max(combined.r, max(combined.g, combined.b));
   vec3 outCol = combined;
   if (peak > 0.85) {
@@ -915,9 +1034,12 @@ void main() {
     outCol = combined * (compressed / peak);
   }
 
-  // Clean zero floor for pitch-black void
-  float maxOut = max(outCol.r, max(outCol.g, outCol.b));
-  outCol *= smoothstep(0.008, 0.024, maxOut);
+  // Clean zero floor ONLY when background is pure black (so dark custom backgrounds like #07040c stay intact!)
+  float bgMax = max(u_bgColor.r, max(u_bgColor.g, u_bgColor.b));
+  if (bgMax < 0.004) {
+    float maxOut = max(outCol.r, max(outCol.g, outCol.b));
+    outCol *= smoothstep(0.008, 0.024, maxOut);
+  }
 
   fragColor = vec4(clamp(outCol, 0.0, 1.0), 1.0);
 }
@@ -1070,7 +1192,8 @@ void main() {
       texel: gl.getUniformLocation(bloomProg, "u_texel"),
       glitch: gl.getUniformLocation(bloomProg, "u_glitch"),
       rage: gl.getUniformLocation(bloomProg, "u_rage"),
-      time: gl.getUniformLocation(bloomProg, "u_time")
+      time: gl.getUniformLocation(bloomProg, "u_time"),
+      bgColor: gl.getUniformLocation(bloomProg, "u_bgColor")
     };
 
     gl.useProgram(prog);
@@ -1146,6 +1269,7 @@ void main() {
         gl.uniform1f(uBloom.glitch, s.glitch);
         gl.uniform1f(uBloom.rage, s.rage);
         gl.uniform1f(uBloom.time, s.time);
+        gl.uniform3fv(uBloom.bgColor, s.bgColor);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
     };
@@ -1190,7 +1314,8 @@ void main() {
         var fit = Math.min(1.0, aspect / 1.42) * 0.875;
         var invScale = 1.0 / Math.max(0.25, fit * s.scale);
 
-        ctx.fillStyle = "#000000";
+        var bg = s.bgColor || [0, 0, 0];
+        ctx.fillStyle = rgbStr(bg[0], bg[1], bg[2]);
         ctx.fillRect(0, 0, w, h);
 
         ctx.save();
@@ -1245,6 +1370,7 @@ void main() {
             var horizDist = W - Math.abs(px);
             var inEye = dTop > 0 && dBot > 0 && horizDist > 0 && s.blink < 0.96;
 
+            var inPupil = false;
             var r = 0, g = 0, b = 0;
             if (inEye) {
               var sx = px / 0.94, sy2 = py / 0.94;
@@ -1274,6 +1400,7 @@ void main() {
 
                 if (dPupil < 0.0) {
                   r = g = b = 0;
+                  inPupil = true;
                 } else {
                   var f = lerp(spokes, 1.0 - rn * 0.45, s.slit);
                   r = lerp(cMid[0], cBright[0], f) * lerp(1.0, 0.18, limbal * (1.0 - s.slit * 0.6));
@@ -1317,11 +1444,16 @@ void main() {
               }
             }
 
-            var lum = 0.299 * r + 0.587 * g + 0.114 * b;
-            if (lum >= 0.04) {
-              var idx = clamp(Math.floor(Math.pow(clamp(lum, 0, 1), 0.85) * RAMP_COUNT), 1, RAMP_COUNT - 1);
-              ctx.fillStyle = rgbStr(r, g, b);
-              ctx.fillText(ASCII_RAMP.charAt(idx), (col + 0.5) * cellW, drawY);
+            if (inPupil) {
+              ctx.fillStyle = rgbStr(bg[0] * 0.06, bg[1] * 0.06, bg[2] * 0.06);
+              ctx.fillRect(col * cellW, row * cellH, Math.ceil(cellW), Math.ceil(cellH));
+            } else {
+              var lum = 0.299 * r + 0.587 * g + 0.114 * b;
+              if (lum >= 0.04) {
+                var idx = clamp(Math.floor(Math.pow(clamp(lum, 0, 1), 0.85) * RAMP_COUNT), 1, RAMP_COUNT - 1);
+                ctx.fillStyle = rgbStr(r, g, b);
+                ctx.fillText(ASCII_RAMP.charAt(idx), (col + 0.5) * cellW, drawY);
+              }
             }
           }
         }
@@ -1345,12 +1477,15 @@ void main() {
     var hudThemeEl = document.getElementById("hud-theme");
     var hudScaleEl = document.getElementById("hud-scale");
 
+    var stageEl = document.getElementById("stage");
     var renderer = WebGL2EyeRenderer(canvas) || Canvas2DEyeRenderer(canvas);
 
     // --- State ---
     var state = {
       mode: "auto",
       theme: "crimson",
+      eyeColor: "",
+      bgColor: "#000000",
       hudVisible: false,
       scale: 1.0,
       paused: false,
@@ -1430,7 +1565,8 @@ void main() {
     var shakeX = 0.0;
     var shakeY = 0.0;
 
-    // Smoothly interpolated theme RGB stops
+    // Smoothly interpolated theme / custom eye RGB stops & background RGB
+    var customPalette = null;
     var activeColors = {
       dark: THEMES.crimson.dark.slice(),
       mid: THEMES.crimson.mid.slice(),
@@ -1438,6 +1574,8 @@ void main() {
       sclera: THEMES.crimson.sclera.slice(),
       spec: THEMES.crimson.spec.slice()
     };
+    var targetBgColor = [0.0, 0.0, 0.0];
+    var activeBgColor = [0.0, 0.0, 0.0];
 
     // FPS tracking
     var fpsAccum = 0.0;
@@ -1478,13 +1616,37 @@ void main() {
       }
     }
 
+    function syncBgDom() {
+      var bg = state.bgColor || "#000000";
+      document.documentElement.style.backgroundColor = bg;
+      document.body.style.backgroundColor = bg;
+      if (stageEl) stageEl.style.backgroundColor = bg;
+      if (canvas) canvas.style.backgroundColor = bg;
+    }
+
     function syncHudMeta() {
       document.body.setAttribute("data-theme", state.theme);
+      if (customPalette) {
+        var accentHex = rgb01ToHex(customPalette.mid);
+        var brightHex = rgb01ToHex(customPalette.sclera);
+        var rM = Math.round(customPalette.mid[0] * 255);
+        var gM = Math.round(customPalette.mid[1] * 255);
+        var bM = Math.round(customPalette.mid[2] * 255);
+        document.body.style.setProperty("--hud-accent", accentHex);
+        document.body.style.setProperty("--hud-bright", brightHex);
+        document.body.style.setProperty("--hud-dim", "rgba(" + rM + ", " + gM + ", " + bM + ", 0.70)");
+        document.body.style.setProperty("--hud-glow", "rgba(" + rM + ", " + gM + ", " + bM + ", 0.50)");
+      } else {
+        document.body.style.removeProperty("--hud-accent");
+        document.body.style.removeProperty("--hud-bright");
+        document.body.style.removeProperty("--hud-dim");
+        document.body.style.removeProperty("--hud-glow");
+      }
       if (!hudEl) return;
-      var tDef = THEMES[state.theme] || THEMES.crimson;
+      var tDef = customPalette || THEMES[state.theme] || THEMES.crimson;
       if (hudTitleEl) hudTitleEl.textContent = tDef.title;
       if (hudModeEl) hudModeEl.textContent = "MODE " + state.mode.toUpperCase();
-      if (hudThemeEl) hudThemeEl.textContent = "THEME " + state.theme.toUpperCase();
+      if (hudThemeEl) hudThemeEl.textContent = state.eyeColor ? ("COLOR " + state.eyeColor.toUpperCase()) : ("THEME " + state.theme.toUpperCase());
       if (hudScaleEl) hudScaleEl.textContent = "SCALE " + state.scale.toFixed(2);
     }
 
@@ -1779,14 +1941,15 @@ void main() {
       var burstTarget = clamp(slitVel * 0.55, 0.0, 1.0);
       morphBurst = lerp(morphBurst, burstTarget, 1.0 - Math.exp(-dt * 6.5));
 
-      // 2. Smooth Theme RGB Interpolation
-      var targetTheme = THEMES[state.theme] || THEMES.crimson;
-      var colRate = 1.0 - Math.exp(-dt * 8.5);
+      // 2. Smooth Theme / Custom Eye & Background RGB Interpolation
+      var targetTheme = customPalette || THEMES[state.theme] || THEMES.crimson;
+      var colRate = 1.0 - Math.exp(-dt * 10.5);
       lerpVec3(activeColors.dark, activeColors.dark, targetTheme.dark, colRate);
       lerpVec3(activeColors.mid, activeColors.mid, targetTheme.mid, colRate);
       lerpVec3(activeColors.bright, activeColors.bright, targetTheme.bright, colRate);
       lerpVec3(activeColors.sclera, activeColors.sclera, targetTheme.sclera, colRate);
       lerpVec3(activeColors.spec, activeColors.spec, targetTheme.spec, colRate);
+      lerpVec3(activeBgColor, activeBgColor, targetBgColor, colRate);
 
       // 3. Gaze Target (Cursor Tracking vs Idle Micro-Saccades)
       var isIdle = !hasCursorInput || (time - lastCursorMoveTime > 2.6);
@@ -1892,6 +2055,7 @@ void main() {
           shakeX: shakeX,
           shakeY: shakeY,
           colors: activeColors,
+          bgColor: activeBgColor,
           emberIntensity: emberIntensity
         });
         renderedFrameCount++;
@@ -2006,7 +2170,33 @@ void main() {
       var t = String(theme || "").toLowerCase().trim();
       if (VALID_THEMES.indexOf(t) === -1) return false;
       state.theme = t;
+      state.eyeColor = "";
+      customPalette = null;
       syncHudMeta();
+      return true;
+    }
+
+    function setEyeColor(hex) {
+      var norm = normalizeHex(hex);
+      if (norm === null) return false;
+      state.eyeColor = norm;
+      customPalette = norm ? deriveCustomPalette(norm) : null;
+      syncHudMeta();
+      return true;
+    }
+
+    function setBgColor(hex) {
+      if (hex === "" || hex === null || hex === undefined) {
+        state.bgColor = "#000000";
+        targetBgColor = [0.0, 0.0, 0.0];
+        syncBgDom();
+        return true;
+      }
+      var norm = normalizeHex(hex);
+      if (!norm) return false;
+      state.bgColor = norm;
+      targetBgColor = hexToRgb01(norm);
+      syncBgDom();
       return true;
     }
 
@@ -2072,6 +2262,8 @@ void main() {
       return {
         mode: state.mode,
         theme: state.theme,
+        eyeColor: state.eyeColor,
+        bgColor: state.bgColor,
         hudVisible: state.hudVisible,
         scale: state.scale,
         paused: state.paused,
@@ -2096,6 +2288,8 @@ void main() {
       setCursor: setCursor,
       setMode: setMode,
       setTheme: setTheme,
+      setEyeColor: setEyeColor,
+      setBgColor: setBgColor,
       setHudVisible: setHudVisible,
       setScale: setScale,
       setPaused: setPaused,
@@ -2123,6 +2317,10 @@ void main() {
         } else {
           setTheme(val);
         }
+      } else if (name === "eyeColor") {
+        setEyeColor(val);
+      } else if (name === "bgColor") {
+        setBgColor(val);
       } else if (name === "scale") {
         setScale(val);
       } else if (name === "hudVisible") {
@@ -2141,6 +2339,12 @@ void main() {
         if (properties.theme && properties.theme.value !== undefined) {
           setTheme(properties.theme.value);
         }
+        if (properties.eyeColor && properties.eyeColor.value !== undefined) {
+          setEyeColor(properties.eyeColor.value);
+        }
+        if (properties.bgColor && properties.bgColor.value !== undefined) {
+          setBgColor(properties.bgColor.value);
+        }
         if (properties.scale && properties.scale.value !== undefined) {
           setScale(properties.scale.value);
         }
@@ -2154,13 +2358,15 @@ void main() {
     };
 
     // =========================================================================
-    // URL Query Parameters (?mode=...&theme=...&hud=0|1&scale=...)
+    // URL Query Parameters (?mode=...&theme=...&eyeColor=...&bgColor=...&hud=0|1&scale=...)
     // =========================================================================
     function applyQueryParams() {
       try {
         var params = new URLSearchParams(window.location.search || "");
         if (params.has("mode")) setMode(params.get("mode"));
         if (params.has("theme")) setTheme(params.get("theme"));
+        if (params.has("eyeColor")) setEyeColor(params.get("eyeColor"));
+        if (params.has("bgColor")) setBgColor(params.get("bgColor"));
         if (params.has("scale")) setScale(parseFloat(params.get("scale")));
         if (params.has("hud")) {
           var h = String(params.get("hud")).toLowerCase();
@@ -2246,17 +2452,19 @@ void main() {
 
     // --- Boot ---
     applyQueryParams();
-    // Snap initial interpolated theme immediately so first frame has zero crimson flash if ?theme=... set
-    var initTheme = THEMES[state.theme] || THEMES.crimson;
+    // Snap initial interpolated theme/custom colors & background immediately so first frame has zero flash!
+    var initTheme = customPalette || THEMES[state.theme] || THEMES.crimson;
     activeColors.dark = initTheme.dark.slice();
     activeColors.mid = initTheme.mid.slice();
     activeColors.bright = initTheme.bright.slice();
     activeColors.sclera = initTheme.sclera.slice();
     activeColors.spec = initTheme.spec.slice();
+    activeBgColor = targetBgColor.slice();
     if (state.mode === "slit") {
       slitAmount = 1.0;
     }
 
+    syncBgDom();
     syncHudVisibility();
     syncHudMeta();
     handleResize();

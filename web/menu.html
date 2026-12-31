@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ASCII Wallpapers</title>
+  <link rel="stylesheet" href="menu.css" />
+</head>
+<body>
+  <div class="app-shell" id="app-shell">
+    <!-- 1. Draggable Titlebar -->
+    <header class="titlebar" id="titlebar" data-drag="true">
+      <div class="titlebar__brand" data-drag="true">
+        <span class="brand-mark" aria-hidden="true" data-drag="true">
+          <svg viewBox="0 0 18 18" width="15" height="15" fill="none">
+            <rect x="2" y="3" width="14" height="12" rx="2.5" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M5.5 9.2c1.1-1.7 2.2-2.4 3.5-2.4s2.4.7 3.5 2.4c-1.1 1.7-2.2 2.4-3.5 2.4s-2.4-.7-3.5-2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+            <circle cx="9" cy="9.2" r="1.1" fill="currentColor"/>
+          </svg>
+        </span>
+        <h1 class="titlebar__name" data-drag="true">ASCII Wallpapers</h1>
+        <span class="titlebar__sep" aria-hidden="true" data-drag="true"></span>
+        <span class="titlebar__status" id="status-badge" data-drag="true">
+          <span class="status-dot"></span>
+          <span id="status-text">Активно</span>
+        </span>
+      </div>
+
+      <button class="icon-btn" id="btn-hide" type="button" title="Свернуть в трей (Esc)" aria-label="Свернуть в трей">
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="none">
+          <path d="M3.5 3.5L12.5 12.5M12.5 3.5L3.5 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </header>
+
+    <!-- Main Content -->
+    <main class="menu-body" id="menu-body">
+
+      <!-- 2. Wallpaper Picker -->
+      <section class="group group--wallpapers" aria-label="Выбор обоев">
+        <div class="wallpaper-grid">
+          <button class="wp-card" id="wp-card-eye" type="button" data-wallpaper="eye" aria-pressed="true">
+            <div class="wp-card__media">
+              <img src="assets/thumb-eye.png" alt="ASCII-Глаз" class="wp-card__img" draggable="false" />
+            </div>
+            <div class="wp-card__footer">
+              <span class="wp-card__title">ASCII-Глаз</span>
+              <span class="wp-card__check" aria-hidden="true">
+                <svg viewBox="0 0 12 12" width="10" height="10" fill="none">
+                  <path d="M2.4 6.2 4.9 8.7 9.6 3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </span>
+            </div>
+          </button>
+
+          <button class="wp-card" id="wp-card-knight" type="button" data-wallpaper="knight" aria-pressed="false">
+            <div class="wp-card__media">
+              <img src="assets/thumb-knight.jpg" alt="Рыцарь и Замок" class="wp-card__img" draggable="false" />
+            </div>
+            <div class="wp-card__footer">
+              <span class="wp-card__title">Рыцарь и Замок</span>
+              <span class="wp-card__check" aria-hidden="true">
+                <svg viewBox="0 0 12 12" width="10" height="10" fill="none">
+                  <path d="M2.4 6.2 4.9 8.7 9.6 3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </span>
+            </div>
+          </button>
+        </div>
+      </section>
+
+      <div class="divider" role="separator"></div>
+
+      <!-- 3. Color Palette -->
+      <section class="group" aria-label="Цветовая палитра">
+        <div class="group__head">
+          <h2 class="group__title">Палитра</h2>
+          <span class="group__meta" id="active-preset-label">Багровый</span>
+        </div>
+
+        <div class="preset-row" id="preset-row" role="radiogroup" aria-label="Цветовые пресеты">
+          <!-- Populated dynamically by menu.js -->
+        </div>
+
+        <div class="color-wells">
+          <div class="color-slot" id="slot-accent">
+            <label class="color-slot__trigger" for="picker-accent">
+              <span class="color-swatch" id="orb-accent"></span>
+              <input class="color-input-native" id="picker-accent" type="color" value="#e6192e" aria-label="Выбрать основной цвет" />
+              <span class="color-slot__meta">
+                <span class="color-slot__label" id="label-accent">Цвет глаза</span>
+                <span class="color-slot__hex" id="hex-accent">Пресет</span>
+              </span>
+            </label>
+            <button class="reset-btn" id="reset-accent" type="button" title="Сбросить на пресет" aria-label="Сбросить цвет на пресет">
+              <svg viewBox="0 0 16 16" width="12" height="12" fill="none">
+                <path d="M3.2 8a4.8 4.8 0 1 1 1.4 3.4M3.2 8V4.6M3.2 8h3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="color-slot" id="slot-bg">
+            <label class="color-slot__trigger" for="picker-bg">
+              <span class="color-swatch color-swatch--bg" id="orb-bg"></span>
+              <input class="color-input-native" id="picker-bg" type="color" value="#000000" aria-label="Выбрать цвет фона" />
+              <span class="color-slot__meta">
+                <span class="color-slot__label" id="label-bg">Цвет фона</span>
+                <span class="color-slot__hex" id="hex-bg">#000000</span>
+              </span>
+            </label>
+            <button class="reset-btn" id="reset-bg" type="button" title="Сбросить цвет фона" aria-label="Сбросить цвет фона">
+              <svg viewBox="0 0 16 16" width="12" height="12" fill="none">
+                <path d="M3.2 8a4.8 4.8 0 1 1 1.4 3.4M3.2 8V4.6M3.2 8h3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <div class="divider" role="separator"></div>
+
+      <!-- 4A. Scene Parameters: ASCII Eye -->
+      <section class="group scene-panel" id="panel-eye" aria-label="Настройки ASCII-Глаза">
+        <div class="group__head">
+          <h2 class="group__title">Сцена</h2>
+          <span class="group__meta">ASCII-Глаз</span>
+        </div>
+
+        <div class="segmented" id="eye-mode-group" role="radiogroup" aria-label="Режим зрачка">
+          <button class="segmented__btn" type="button" data-mode="auto">Авто-морф</button>
+          <button class="segmented__btn" type="button" data-mode="human">Человек</button>
+          <button class="segmented__btn" type="button" data-mode="slit">Рептилоид</button>
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-row__head">
+            <span class="slider-row__label">Масштаб</span>
+            <span class="slider-row__value" id="eye-scale-val">100%</span>
+          </div>
+          <input class="clean-slider" id="eye-scale" type="range" min="70" max="130" step="1" value="100" />
+        </div>
+
+        <div class="setting-list">
+          <label class="setting-row">
+            <span class="setting-row__label">Показать терминальный HUD</span>
+            <input class="switch-input" id="toggle-hud" type="checkbox" />
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+          </label>
+          <label class="setting-row">
+            <span class="setting-row__label">Моргать по клику на стол</span>
+            <input class="switch-input" id="toggle-click-blink" type="checkbox" checked />
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+          </label>
+        </div>
+
+        <div class="action-row">
+          <button class="action-btn" id="act-blink" type="button">Моргнуть</button>
+          <button class="action-btn" id="act-glitch" type="button">Глич</button>
+          <button class="action-btn action-btn--accent" id="act-rage" type="button">Ярость</button>
+        </div>
+      </section>
+
+      <!-- 4B. Scene Parameters: ASCII Knight & Castle -->
+      <section class="group scene-panel is-hidden" id="panel-knight" aria-label="Настройки Рыцаря и Замка">
+        <div class="group__head">
+          <h2 class="group__title">Сцена</h2>
+          <span class="group__meta">ASCII Рыцарь и Замок</span>
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-row__head">
+            <span class="slider-row__label">Приближение</span>
+            <span class="slider-row__value" id="knight-scale-val">100%</span>
+          </div>
+          <input class="clean-slider" id="knight-scale" type="range" min="85" max="125" step="1" value="100" />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-row__head">
+            <span class="slider-row__label">Интенсивность и искры</span>
+            <span class="slider-row__value" id="knight-intensity-val">100%</span>
+          </div>
+          <input class="clean-slider" id="knight-intensity" type="range" min="40" max="150" step="5" value="100" />
+        </div>
+
+        <div class="setting-list">
+          <label class="setting-row">
+            <span class="setting-row__label">Крупный терминальный ASCII</span>
+            <input class="switch-input" id="toggle-retro" type="checkbox" />
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+          </label>
+        </div>
+
+        <button class="action-btn action-btn--accent action-btn--full" id="act-lightning" type="button">
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none">
+            <path d="M9 1.6 3.5 9h4.2L7 14.4l5.6-7.4H8.4L9 1.6Z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
+          </svg>
+          <span>Вспышка молнии</span>
+        </button>
+      </section>
+
+      <div class="divider" role="separator"></div>
+
+      <!-- 5. System & Monitors -->
+      <section class="group" aria-label="Система и мониторы">
+        <div class="select-row">
+          <label class="setting-row__label" for="select-monitor">Мониторы</label>
+          <div class="select-wrap">
+            <select class="clean-select" id="select-monitor" aria-label="Режим мониторов">
+              <option value="SmartAll">Умный взгляд (2 монитора)</option>
+              <option value="SyncedAll">Синхронно на всех</option>
+              <option value="monitor:0">Монитор 1</option>
+              <option value="monitor:1">Монитор 2</option>
+            </select>
+            <svg class="select-chevron" viewBox="0 0 16 16" width="11" height="11" fill="none" aria-hidden="true">
+              <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+        </div>
+
+        <div class="setting-list">
+          <label class="setting-row">
+            <span class="setting-row__label">Автопауза в играх</span>
+            <input class="switch-input" id="toggle-fullscreen" type="checkbox" checked />
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+          </label>
+          <label class="setting-row">
+            <span class="setting-row__label">Автозапуск с Windows</span>
+            <input class="switch-input" id="toggle-autostart" type="checkbox" />
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+          </label>
+        </div>
+      </section>
+    </main>
+
+    <!-- 6. Quiet Footer Bar -->
+    <footer class="footer-bar">
+      <button class="footer-btn footer-btn--pause" id="btn-pause" type="button">
+        <svg id="icon-pause" viewBox="0 0 16 16" width="12" height="12" fill="none">
+          <rect x="3.8" y="3" width="2.8" height="10" rx="0.8" fill="currentColor"/>
+          <rect x="9.4" y="3" width="2.8" height="10" rx="0.8" fill="currentColor"/>
+        </svg>
+        <svg id="icon-play" class="is-hidden" viewBox="0 0 16 16" width="12" height="12" fill="none">
+          <path d="M4.5 3 13 8l-8.5 5V3Z" fill="currentColor"/>
+        </svg>
+        <span id="btn-pause-text">Пауза</span>
+      </button>
+
+      <button class="footer-btn footer-btn--exit" id="btn-exit" type="button">Выход</button>
+    </footer>
+  </div>
+
+  <script src="menu.js"></script>
+</body>
+</html>

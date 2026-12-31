@@ -12,21 +12,18 @@ namespace AsciiEyeWallpaper
         private readonly WallpaperSettings _settings;
         private readonly string _settingsPath;
         private readonly string _exePath;
+        private readonly Action _onToggleMenu;
+        private readonly Action _onShowMenu;
         private readonly Action _onExit;
 
         private readonly NotifyIcon _notifyIcon;
         private readonly Icon _trayIcon;
         private readonly ContextMenuStrip _menu;
 
-        private readonly Dictionary<string, ToolStripMenuItem> _modeItems = new Dictionary<string, ToolStripMenuItem>();
-        private readonly Dictionary<string, ToolStripMenuItem> _themeItems = new Dictionary<string, ToolStripMenuItem>();
-        private readonly Dictionary<double, ToolStripMenuItem> _scaleItems = new Dictionary<double, ToolStripMenuItem>();
+        private readonly Dictionary<string, ToolStripMenuItem> _wallpaperItems = new Dictionary<string, ToolStripMenuItem>();
         private readonly Dictionary<string, ToolStripMenuItem> _monitorItems = new Dictionary<string, ToolStripMenuItem>();
 
         private ToolStripMenuItem _monitorsMenu;
-        private ToolStripMenuItem _hudItem;
-        private ToolStripMenuItem _clickBlinkItem;
-        private ToolStripMenuItem _fullscreenPauseItem;
         private ToolStripMenuItem _pauseItem;
         private ToolStripMenuItem _autorunItem;
 
@@ -35,12 +32,16 @@ namespace AsciiEyeWallpaper
             WallpaperSettings settings,
             string settingsPath,
             string exePath,
+            Action onToggleMenu,
+            Action onShowMenu,
             Action onExit)
         {
             _controller = controller;
             _settings = settings;
             _settingsPath = settingsPath;
             _exePath = exePath;
+            _onToggleMenu = onToggleMenu;
+            _onShowMenu = onShowMenu;
             _onExit = onExit;
 
             _trayIcon = CreateEyeIcon();
@@ -52,7 +53,13 @@ namespace AsciiEyeWallpaper
                 ContextMenuStrip = _menu,
                 Visible = true
             };
-            _notifyIcon.DoubleClick += (s, e) => TogglePause();
+            _notifyIcon.MouseClick += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    _onToggleMenu();
+                }
+            };
 
             _controller.StateChanged += UpdateMenuStates;
             _controller.MonitorsChanged += RebuildMonitorsSubmenu;
@@ -84,74 +91,25 @@ namespace AsciiEyeWallpaper
         {
             var menu = new ContextMenuStrip();
 
-            var header = new ToolStripMenuItem("ASCII Eye — Живые обои")
+            var openMenuItem = new ToolStripMenuItem("Открыть меню обоев...")
             {
-                Enabled = false,
                 Font = new Font(menu.Font, FontStyle.Bold)
             };
-            menu.Items.Add(header);
+            openMenuItem.Click += (s, e) => _onShowMenu();
+            menu.Items.Add(openMenuItem);
             menu.Items.Add(new ToolStripSeparator());
 
-            // Режим глаза
-            var modeMenu = new ToolStripMenuItem("Режим глаза");
-            AddModeItem(modeMenu, "auto", "Авто-морф (Человек ↔ Рептилия)");
-            AddModeItem(modeMenu, "human", "Только человеческий");
-            AddModeItem(modeMenu, "slit", "Только рептилоидный (вертикальный зрачок)");
-            menu.Items.Add(modeMenu);
-
-            // Цветовая тема
-            var themeMenu = new ToolStripMenuItem("Цветовая тема");
-            AddThemeItem(themeMenu, "crimson", "Багровый (оригинал)");
-            AddThemeItem(themeMenu, "toxic", "Кислотно-зелёный");
-            AddThemeItem(themeMenu, "cyber", "Кибер-синий");
-            AddThemeItem(themeMenu, "amber", "Янтарный");
-            AddThemeItem(themeMenu, "violet", "Фиолетовый");
-            menu.Items.Add(themeMenu);
-
-            // Масштаб
-            var scaleMenu = new ToolStripMenuItem("Масштаб");
-            AddScaleItem(scaleMenu, 0.8, "80%");
-            AddScaleItem(scaleMenu, 1.0, "100%");
-            AddScaleItem(scaleMenu, 1.2, "120%");
-            menu.Items.Add(scaleMenu);
+            // Быстрый выбор обоев
+            var wallpaperMenu = new ToolStripMenuItem("Обои");
+            AddWallpaperItem(wallpaperMenu, "eye", "ASCII-Глаз");
+            AddWallpaperItem(wallpaperMenu, "knight", "Рыцарь и Замок");
+            menu.Items.Add(wallpaperMenu);
 
             // Мониторы
             _monitorsMenu = new ToolStripMenuItem("Мониторы");
             menu.Items.Add(_monitorsMenu);
 
             menu.Items.Add(new ToolStripSeparator());
-
-            _hudItem = new ToolStripMenuItem("Показать HUD (REC / FPS)");
-            _hudItem.Click += (s, e) =>
-            {
-                bool next = !_settings.HudVisible;
-                _controller.SetHudVisible(next);
-                SaveAndRefresh();
-            };
-            menu.Items.Add(_hudItem);
-
-            _clickBlinkItem = new ToolStripMenuItem("Моргание по клику на рабочий стол");
-            _clickBlinkItem.Click += (s, e) =>
-            {
-                _settings.ClickToBlink = !_settings.ClickToBlink;
-                SaveAndRefresh();
-            };
-            menu.Items.Add(_clickBlinkItem);
-
-            var blinkNowItem = new ToolStripMenuItem("Моргнуть сейчас");
-            blinkNowItem.Click += (s, e) => _controller.TriggerBlinkAll();
-            menu.Items.Add(blinkNowItem);
-
-            menu.Items.Add(new ToolStripSeparator());
-
-            _fullscreenPauseItem = new ToolStripMenuItem("Пауза при полноэкранных играх/приложениях");
-            _fullscreenPauseItem.Click += (s, e) =>
-            {
-                bool next = !_settings.PauseOnFullscreen;
-                _controller.SetPauseOnFullscreen(next);
-                SaveAndRefresh();
-            };
-            menu.Items.Add(_fullscreenPauseItem);
 
             _pauseItem = new ToolStripMenuItem("Пауза");
             _pauseItem.Click += (s, e) => TogglePause();
@@ -174,6 +132,18 @@ namespace AsciiEyeWallpaper
             menu.Items.Add(exitItem);
 
             return menu;
+        }
+
+        private void AddWallpaperItem(ToolStripMenuItem parent, string id, string title)
+        {
+            var item = new ToolStripMenuItem(title);
+            item.Click += (s, e) =>
+            {
+                _controller.SetWallpaperId(id);
+                SaveAndRefresh();
+            };
+            _wallpaperItems[id] = item;
+            parent.DropDownItems.Add(item);
         }
 
         private void RebuildMonitorsSubmenu()
@@ -212,42 +182,6 @@ namespace AsciiEyeWallpaper
             UpdateMenuStates();
         }
 
-        private void AddModeItem(ToolStripMenuItem parent, string mode, string title)
-        {
-            var item = new ToolStripMenuItem(title);
-            item.Click += (s, e) =>
-            {
-                _controller.SetMode(mode);
-                SaveAndRefresh();
-            };
-            _modeItems[mode] = item;
-            parent.DropDownItems.Add(item);
-        }
-
-        private void AddThemeItem(ToolStripMenuItem parent, string theme, string title)
-        {
-            var item = new ToolStripMenuItem(title);
-            item.Click += (s, e) =>
-            {
-                _controller.SetTheme(theme);
-                SaveAndRefresh();
-            };
-            _themeItems[theme] = item;
-            parent.DropDownItems.Add(item);
-        }
-
-        private void AddScaleItem(ToolStripMenuItem parent, double scale, string title)
-        {
-            var item = new ToolStripMenuItem(title);
-            item.Click += (s, e) =>
-            {
-                _controller.SetScale(scale);
-                SaveAndRefresh();
-            };
-            _scaleItems[scale] = item;
-            parent.DropDownItems.Add(item);
-        }
-
         private void AddMonitorItem(ToolStripMenuItem parent, string key, string title)
         {
             var item = new ToolStripMenuItem(title);
@@ -280,31 +214,22 @@ namespace AsciiEyeWallpaper
                 return;
             }
 
-            foreach (var kv in _modeItems)
-                kv.Value.Checked = string.Equals(kv.Key, _settings.Mode, StringComparison.OrdinalIgnoreCase);
-
-            foreach (var kv in _themeItems)
-                kv.Value.Checked = string.Equals(kv.Key, _settings.Theme, StringComparison.OrdinalIgnoreCase);
-
-            foreach (var kv in _scaleItems)
-                kv.Value.Checked = Math.Abs(kv.Key - _settings.Scale) < 0.01;
+            foreach (var kv in _wallpaperItems)
+                kv.Value.Checked = string.Equals(kv.Key, _settings.WallpaperId, StringComparison.OrdinalIgnoreCase);
 
             foreach (var kv in _monitorItems)
                 kv.Value.Checked = string.Equals(kv.Key, _settings.MultiMonitorMode, StringComparison.OrdinalIgnoreCase);
 
-            _hudItem.Checked = _settings.HudVisible;
-            _clickBlinkItem.Checked = _settings.ClickToBlink;
-            _fullscreenPauseItem.Checked = _settings.PauseOnFullscreen;
             _pauseItem.Text = _settings.Paused ? "Продолжить" : "Пауза";
             _autorunItem.Checked = AutorunManager.GetCachedOrFallback(_settings.AutoStart);
 
+            string wpName = string.Equals(_settings.WallpaperId, "knight", StringComparison.OrdinalIgnoreCase)
+                ? "Рыцарь и Замок"
+                : "ASCII Eye";
             string status = _settings.Paused
                 ? "на паузе"
                 : (_controller.IsAnyAutoPausedByFullscreen ? "авто-пауза" : "активны");
-            string monInfo = _controller.ActiveWindowCount > 1
-                ? (", " + _controller.ActiveWindowCount + " экранов")
-                : "";
-            string tooltip = "ASCII Eye Обои (" + status + monInfo + ")";
+            string tooltip = wpName + " (" + status + ") — ЛКМ: меню";
             _notifyIcon.Text = tooltip.Length > 63 ? tooltip.Substring(0, 63) : tooltip;
         }
 

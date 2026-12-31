@@ -241,7 +241,7 @@ namespace AsciiEyeWallpaper
             if (IsHandleCreated && LastEmbedResult != null && LastEmbedResult.Success)
             {
                 _embedder.SetWindowAlpha(Handle, 255);
-                _log("[Mon " + MonitorIndex + "] Revealed live WebGL2 eye (" + reason + ").");
+                _log("[Mon " + MonitorIndex + "] Revealed live WebGL2 wallpaper (" + reason + ", id=" + _settings.WallpaperId + ").");
             }
             else
             {
@@ -265,6 +265,52 @@ namespace AsciiEyeWallpaper
             {
                 Bounds = TargetScreenBounds;
             }
+        }
+
+        private string BuildWallpaperUrl()
+        {
+            if (string.Equals(_settings.WallpaperId, "knight", StringComparison.OrdinalIgnoreCase))
+            {
+                return string.Format(
+                    CultureInfo.InvariantCulture,
+                    "https://{0}/knight.html?theme={1}&accentColor={2}&bgColor={3}&retro={4}&intensity={5}&scale={6}",
+                    VirtualHostName,
+                    Uri.EscapeDataString(_settings.KnightTheme ?? "crimson"),
+                    Uri.EscapeDataString(_settings.KnightAccentColor ?? ""),
+                    Uri.EscapeDataString(_settings.KnightBgColor ?? "#06040a"),
+                    _settings.KnightRetro ? "1" : "0",
+                    _settings.KnightIntensity.ToString("0.###", CultureInfo.InvariantCulture),
+                    _settings.Scale.ToString("0.###", CultureInfo.InvariantCulture));
+            }
+
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "https://{0}/index.html?mode={1}&theme={2}&eyeColor={3}&bgColor={4}&scale={5}&hud={6}",
+                VirtualHostName,
+                Uri.EscapeDataString(_settings.Mode ?? "auto"),
+                Uri.EscapeDataString(_settings.Theme ?? "crimson"),
+                Uri.EscapeDataString(_settings.EyeColor ?? ""),
+                Uri.EscapeDataString(_settings.BgColor ?? "#000000"),
+                _settings.Scale.ToString("0.###", CultureInfo.InvariantCulture),
+                _settings.HudVisible ? "1" : "0");
+        }
+
+        public void NavigateToCurrentWallpaper()
+        {
+            if (_isClosing || IsDisposed || _webView == null || _webView.CoreWebView2 == null)
+                return;
+
+            _webViewReady = false;
+            _apiConfirmed = false;
+            _firstCursorLogged = false;
+            _lastSentNx = -1.0;
+            _lastSentNy = -1.0;
+            _lastEffectivePaused = null;
+            _syncRetryTimer.Stop();
+
+            string url = BuildWallpaperUrl();
+            _log("[Mon " + MonitorIndex + "] Switching wallpaper -> " + url);
+            _webView.CoreWebView2.Navigate(url);
         }
 
         private async void InitializeWebViewAsync()
@@ -296,14 +342,7 @@ namespace AsciiEyeWallpaper
                     _webDir,
                     CoreWebView2HostResourceAccessKind.Allow);
 
-                string url = string.Format(
-                    CultureInfo.InvariantCulture,
-                    "https://{0}/index.html?mode={1}&theme={2}&scale={3}&hud={4}",
-                    VirtualHostName,
-                    Uri.EscapeDataString(_settings.Mode ?? "auto"),
-                    Uri.EscapeDataString(_settings.Theme ?? "crimson"),
-                    _settings.Scale.ToString("0.###", CultureInfo.InvariantCulture),
-                    _settings.HudVisible ? "1" : "0");
+                string url = BuildWallpaperUrl();
                 _log("[Mon " + MonitorIndex + "] Navigating WebView2 to " + url);
                 core.Navigate(url);
             }
@@ -359,17 +398,54 @@ namespace AsciiEyeWallpaper
             _lastEffectivePaused = effectivePaused;
 
             string scaleStr = _settings.Scale.ToString("0.###", CultureInfo.InvariantCulture);
-            string hudStr = _settings.HudVisible ? "true" : "false";
             string pausedStr = effectivePaused ? "true" : "false";
+            string js;
 
-            string js = string.Format(
-                CultureInfo.InvariantCulture,
-                "if(window.AsciiEye){{window.AsciiEye.setMode('{0}');window.AsciiEye.setTheme('{1}');window.AsciiEye.setScale({2});window.AsciiEye.setHudVisible({3});window.AsciiEye.setPaused({4});'ok'}}else{{'pending'}}",
-                EscapeJs(_settings.Mode),
-                EscapeJs(_settings.Theme),
-                scaleStr,
-                hudStr,
-                pausedStr);
+            if (string.Equals(_settings.WallpaperId, "knight", StringComparison.OrdinalIgnoreCase))
+            {
+                string retroStr = _settings.KnightRetro ? "true" : "false";
+                string intensityStr = _settings.KnightIntensity.ToString("0.###", CultureInfo.InvariantCulture);
+                js = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "if(window.AsciiEye){{" +
+                    "if(window.AsciiEye.setTheme)window.AsciiEye.setTheme('{0}');" +
+                    "if('{1}'!==''){{if(window.AsciiEye.setAccentColor)window.AsciiEye.setAccentColor('{1}');else if(window.AsciiEye.setEyeColor)window.AsciiEye.setEyeColor('{1}');}}" +
+                    "if(window.AsciiEye.setBgColor)window.AsciiEye.setBgColor('{2}');" +
+                    "if(window.AsciiEye.setRetro)window.AsciiEye.setRetro({3});" +
+                    "if(window.AsciiEye.setIntensity)window.AsciiEye.setIntensity({4});" +
+                    "if(window.AsciiEye.setScale)window.AsciiEye.setScale({5});" +
+                    "if(window.AsciiEye.setPaused)window.AsciiEye.setPaused({6});" +
+                    "'ok'}}else{{'pending'}}",
+                    EscapeJs(_settings.KnightTheme),
+                    EscapeJs(_settings.KnightAccentColor),
+                    EscapeJs(_settings.KnightBgColor),
+                    retroStr,
+                    intensityStr,
+                    scaleStr,
+                    pausedStr);
+            }
+            else
+            {
+                string hudStr = _settings.HudVisible ? "true" : "false";
+                js = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "if(window.AsciiEye){{" +
+                    "if(window.AsciiEye.setMode)window.AsciiEye.setMode('{0}');" +
+                    "if(window.AsciiEye.setTheme)window.AsciiEye.setTheme('{1}');" +
+                    "if('{2}'!=='' && window.AsciiEye.setEyeColor)window.AsciiEye.setEyeColor('{2}');" +
+                    "if(window.AsciiEye.setBgColor)window.AsciiEye.setBgColor('{3}');" +
+                    "if(window.AsciiEye.setScale)window.AsciiEye.setScale({4});" +
+                    "if(window.AsciiEye.setHudVisible)window.AsciiEye.setHudVisible({5});" +
+                    "if(window.AsciiEye.setPaused)window.AsciiEye.setPaused({6});" +
+                    "'ok'}}else{{'pending'}}",
+                    EscapeJs(_settings.Mode),
+                    EscapeJs(_settings.Theme),
+                    EscapeJs(_settings.EyeColor),
+                    EscapeJs(_settings.BgColor),
+                    scaleStr,
+                    hudStr,
+                    pausedStr);
+            }
 
             ExecuteScriptSafe(js, result =>
             {
@@ -378,7 +454,7 @@ namespace AsciiEyeWallpaper
                     if (!_apiConfirmed)
                     {
                         _apiConfirmed = true;
-                        _log("[Mon " + MonitorIndex + "] window.AsciiEye JS API connected and initial settings applied.");
+                        _log("[Mon " + MonitorIndex + "] window.AsciiEye JS API connected (id=" + _settings.WallpaperId + ").");
                     }
                     _syncRetryTimer.Stop();
                     _syncRetriesLeft = 0;
@@ -388,23 +464,54 @@ namespace AsciiEyeWallpaper
 
         public void PushMode(string mode)
         {
-            ExecuteScriptSafe("if(window.AsciiEye)window.AsciiEye.setMode('" + EscapeJs(mode) + "');");
+            ExecuteScriptSafe("if(window.AsciiEye&&window.AsciiEye.setMode)window.AsciiEye.setMode('" + EscapeJs(mode) + "');");
         }
 
         public void PushTheme(string theme)
         {
-            ExecuteScriptSafe("if(window.AsciiEye)window.AsciiEye.setTheme('" + EscapeJs(theme) + "');");
+            ExecuteScriptSafe("if(window.AsciiEye&&window.AsciiEye.setTheme)window.AsciiEye.setTheme('" + EscapeJs(theme) + "');");
+        }
+
+        public void PushEyeColor(string hex)
+        {
+            string escaped = EscapeJs(hex);
+            ExecuteScriptSafe("if(window.AsciiEye&&window.AsciiEye.setEyeColor)window.AsciiEye.setEyeColor('" + escaped + "');");
+        }
+
+        public void PushAccentColor(string hex)
+        {
+            string escaped = EscapeJs(hex);
+            ExecuteScriptSafe(
+                "if(window.AsciiEye){if(window.AsciiEye.setAccentColor)window.AsciiEye.setAccentColor('" + escaped +
+                "');else if(window.AsciiEye.setEyeColor)window.AsciiEye.setEyeColor('" + escaped + "');}");
+        }
+
+        public void PushBgColor(string hex)
+        {
+            string escaped = EscapeJs(hex);
+            ExecuteScriptSafe("if(window.AsciiEye&&window.AsciiEye.setBgColor)window.AsciiEye.setBgColor('" + escaped + "');");
+        }
+
+        public void PushRetro(bool retro)
+        {
+            ExecuteScriptSafe("if(window.AsciiEye&&window.AsciiEye.setRetro)window.AsciiEye.setRetro(" + (retro ? "true" : "false") + ");");
+        }
+
+        public void PushIntensity(double intensity)
+        {
+            string v = intensity.ToString("0.###", CultureInfo.InvariantCulture);
+            ExecuteScriptSafe("if(window.AsciiEye&&window.AsciiEye.setIntensity)window.AsciiEye.setIntensity(" + v + ");");
         }
 
         public void PushScale(double scale)
         {
             string s = scale.ToString("0.###", CultureInfo.InvariantCulture);
-            ExecuteScriptSafe("if(window.AsciiEye)window.AsciiEye.setScale(" + s + ");");
+            ExecuteScriptSafe("if(window.AsciiEye&&window.AsciiEye.setScale)window.AsciiEye.setScale(" + s + ");");
         }
 
         public void PushHudVisible(bool visible)
         {
-            ExecuteScriptSafe("if(window.AsciiEye)window.AsciiEye.setHudVisible(" + (visible ? "true" : "false") + ");");
+            ExecuteScriptSafe("if(window.AsciiEye&&window.AsciiEye.setHudVisible)window.AsciiEye.setHudVisible(" + (visible ? "true" : "false") + ");");
         }
 
         public void SetAutoPausedByFullscreen(bool autoPaused)
@@ -422,7 +529,7 @@ namespace AsciiEyeWallpaper
                 return;
 
             _lastEffectivePaused = effective;
-            ExecuteScriptSafe("if(window.AsciiEye)window.AsciiEye.setPaused(" + (effective ? "true" : "false") + ");");
+            ExecuteScriptSafe("if(window.AsciiEye&&window.AsciiEye.setPaused)window.AsciiEye.setPaused(" + (effective ? "true" : "false") + ");");
             var handler = StateChanged;
             if (handler != null) handler();
         }
@@ -435,7 +542,19 @@ namespace AsciiEyeWallpaper
         public void TriggerBlink()
         {
             if (GetEffectivePaused()) return;
-            ExecuteScriptSafe("if(window.AsciiEye)window.AsciiEye.triggerBlink();");
+            ExecuteScriptSafe("if(window.AsciiEye&&window.AsciiEye.triggerBlink)window.AsciiEye.triggerBlink();");
+        }
+
+        public void TriggerGlitch()
+        {
+            if (GetEffectivePaused()) return;
+            ExecuteScriptSafe("if(window.AsciiEye&&window.AsciiEye.triggerGlitch)window.AsciiEye.triggerGlitch(1.0);");
+        }
+
+        public void TriggerRage()
+        {
+            if (GetEffectivePaused()) return;
+            ExecuteScriptSafe("if(window.AsciiEye&&window.AsciiEye.triggerRage)window.AsciiEye.triggerRage(4000);");
         }
 
         public async void PushCursorNormalized(double nx, double ny)
@@ -456,7 +575,7 @@ namespace AsciiEyeWallpaper
             {
                 string js = string.Format(
                     CultureInfo.InvariantCulture,
-                    "if(window.AsciiEye)window.AsciiEye.setCursor({0:0.0000},{1:0.0000});",
+                    "if(window.AsciiEye&&window.AsciiEye.setCursor)window.AsciiEye.setCursor({0:0.0000},{1:0.0000});",
                     nx, ny);
                 await _webView.CoreWebView2.ExecuteScriptAsync(js);
 
@@ -465,8 +584,8 @@ namespace AsciiEyeWallpaper
                     _firstCursorLogged = true;
                     _log(string.Format(
                         CultureInfo.InvariantCulture,
-                        "[Mon {0}] First gaze update injected: nx={1:0.0000}, ny={2:0.0000} (phase={3})",
-                        MonitorIndex, nx, ny, GazeState.CurrentPhase));
+                        "[Mon {0}] First gaze update injected: nx={1:0.0000}, ny={2:0.0000} (phase={3}, id={4})",
+                        MonitorIndex, nx, ny, GazeState.CurrentPhase, _settings.WallpaperId));
                 }
             }
             catch
@@ -552,9 +671,9 @@ namespace AsciiEyeWallpaper
             {
                 _isClosing = true;
                 try { _syncRetryTimer.Stop(); _syncRetryTimer.Dispose(); } catch { }
-            try { _attachRetryTimer.Stop(); _attachRetryTimer.Dispose(); } catch { }
-            try { _postAttachVerifyTimer.Stop(); _postAttachVerifyTimer.Dispose(); } catch { }
-            try { _revealFallbackTimer.Stop(); _revealFallbackTimer.Dispose(); } catch { }
+                try { _attachRetryTimer.Stop(); _attachRetryTimer.Dispose(); } catch { }
+                try { _postAttachVerifyTimer.Stop(); _postAttachVerifyTimer.Dispose(); } catch { }
+                try { _revealFallbackTimer.Stop(); _revealFallbackTimer.Dispose(); } catch { }
                 if (IsHandleCreated)
                 {
                     try { NativeMethods.SetParent(Handle, IntPtr.Zero); } catch { }

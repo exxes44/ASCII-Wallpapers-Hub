@@ -42,6 +42,8 @@ namespace AsciiEyeWallpaper
         public event Action StateChanged;
         public event Action MonitorsChanged;
 
+        public WallpaperSettings Settings { get { return _settings; } }
+        public string WebDir { get { return _webDir; } }
         public Screen[] OrderedScreens { get { return _orderedScreens; } }
 
         public bool IsAnyAutoPausedByFullscreen
@@ -147,7 +149,7 @@ namespace AsciiEyeWallpaper
             }
         }
 
-        private Task<CoreWebView2Environment> GetSharedEnvironmentAsync()
+        public Task<CoreWebView2Environment> GetSharedEnvironmentAsync()
         {
             if (_sharedEnvTask == null)
             {
@@ -182,7 +184,7 @@ namespace AsciiEyeWallpaper
             if (_disposed) return;
 
             _orderedScreens = GetOrderedScreens();
-            _log("Detected " + _orderedScreens.Length + " monitor(s); MultiMonitorMode=" + _settings.MultiMonitorMode);
+            _log("Detected " + _orderedScreens.Length + " monitor(s); WallpaperId=" + _settings.WallpaperId + ", MultiMonitorMode=" + _settings.MultiMonitorMode);
             for (int i = 0; i < _orderedScreens.Length; i++)
             {
                 var sc = _orderedScreens[i];
@@ -235,7 +237,7 @@ namespace AsciiEyeWallpaper
                 }
             }
 
-            // Default for SmartAll and SyncedAll: one embedded eye window per monitor!
+            // Default for SmartAll and SyncedAll: one embedded wallpaper window per monitor!
             for (int i = 0; i < ordered.Length; i++)
             {
                 result.Add(new KeyValuePair<int, Screen>(i, ordered[i]));
@@ -285,7 +287,7 @@ namespace AsciiEyeWallpaper
             _lastCursorPos = cursorPt;
             _hasLastCursor = true;
 
-            // Optional desktop click-to-blink on the monitor where the user clicked the desktop.
+            // Optional desktop click-to-blink (or lightning surge on knight) on the clicked monitor.
             bool leftDown = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) != 0;
             if (_settings.ClickToBlink && leftDown && !_lastLeftDown)
             {
@@ -314,6 +316,7 @@ namespace AsciiEyeWallpaper
             }
 
             bool syncedSoftMode = string.Equals(_settings.MultiMonitorMode, "SyncedAll", StringComparison.OrdinalIgnoreCase);
+            bool isEyeMode = !string.Equals(_settings.WallpaperId, "knight", StringComparison.OrdinalIgnoreCase);
 
             foreach (var form in _forms)
             {
@@ -322,8 +325,6 @@ namespace AsciiEyeWallpaper
 
                 bool cursorIsHere = form.TargetScreenBounds.Contains(cursorPt);
 
-                // In single-monitor mode (only 1 form and user picked a specific monitor), use SmartAll
-                // behavior when cursor leaves that monitor so it doesn't stay pinned to the edge either!
                 GazeSample sample = form.GazeState.Update(
                     dt,
                     form.TargetScreenBounds,
@@ -345,7 +346,7 @@ namespace AsciiEyeWallpaper
                 }
 
                 form.PushCursorNormalized(sample.Nx, sample.Ny);
-                if (sample.RequestBlink)
+                if (isEyeMode && sample.RequestBlink)
                 {
                     form.TriggerBlink();
                 }
@@ -468,28 +469,145 @@ namespace AsciiEyeWallpaper
             return cls == "Progman" || cls == "WorkerW" || cls == "SysListView32";
         }
 
+        public void SetWallpaperId(string wallpaperId)
+        {
+            string normalized = string.Equals(wallpaperId, "knight", StringComparison.OrdinalIgnoreCase) ? "knight" : "eye";
+            if (string.Equals(_settings.WallpaperId, normalized, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            _settings.WallpaperId = normalized;
+            _log("WallpaperId changed -> " + normalized);
+            foreach (var f in _forms)
+                f.NavigateToCurrentWallpaper();
+            RaiseStateChanged();
+        }
+
         public void SetMode(string mode)
         {
             _settings.Mode = mode;
-            foreach (var f in _forms) f.PushMode(mode);
+            _settings.Normalize();
+            if (_settings.WallpaperId == "eye")
+            {
+                foreach (var f in _forms) f.PushMode(_settings.Mode);
+            }
+            RaiseStateChanged();
         }
 
         public void SetTheme(string theme)
         {
             _settings.Theme = theme;
-            foreach (var f in _forms) f.PushTheme(theme);
+            _settings.EyeColor = "";
+            _settings.Normalize();
+            if (_settings.WallpaperId == "eye")
+            {
+                foreach (var f in _forms)
+                {
+                    f.PushEyeColor("");
+                    f.PushTheme(_settings.Theme);
+                }
+            }
+            RaiseStateChanged();
+        }
+
+        public void SetEyeColor(string hex)
+        {
+            _settings.EyeColor = WallpaperSettings.NormalizeHexColor(hex, "", allowEmpty: true);
+            if (_settings.WallpaperId == "eye")
+            {
+                foreach (var f in _forms) f.PushEyeColor(_settings.EyeColor);
+            }
+            RaiseStateChanged();
+        }
+
+        public void SetBgColor(string hex)
+        {
+            _settings.BgColor = WallpaperSettings.NormalizeHexColor(hex, "#000000", allowEmpty: false);
+            if (_settings.WallpaperId == "eye")
+            {
+                foreach (var f in _forms) f.PushBgColor(_settings.BgColor);
+            }
+            RaiseStateChanged();
+        }
+
+        public void SetKnightTheme(string theme)
+        {
+            _settings.KnightTheme = theme;
+            _settings.KnightAccentColor = "";
+            _settings.Normalize();
+            if (_settings.WallpaperId == "knight")
+            {
+                foreach (var f in _forms)
+                {
+                    f.PushAccentColor("");
+                    f.PushTheme(_settings.KnightTheme);
+                }
+            }
+            RaiseStateChanged();
+        }
+
+        public void SetKnightAccentColor(string hex)
+        {
+            _settings.KnightAccentColor = WallpaperSettings.NormalizeHexColor(hex, "", allowEmpty: true);
+            if (_settings.WallpaperId == "knight")
+            {
+                foreach (var f in _forms) f.PushAccentColor(_settings.KnightAccentColor);
+            }
+            RaiseStateChanged();
+        }
+
+        public void SetKnightBgColor(string hex)
+        {
+            _settings.KnightBgColor = WallpaperSettings.NormalizeHexColor(hex, "#06040a", allowEmpty: false);
+            if (_settings.WallpaperId == "knight")
+            {
+                foreach (var f in _forms) f.PushBgColor(_settings.KnightBgColor);
+            }
+            RaiseStateChanged();
+        }
+
+        public void SetKnightRetro(bool retro)
+        {
+            _settings.KnightRetro = retro;
+            if (_settings.WallpaperId == "knight")
+            {
+                foreach (var f in _forms) f.PushRetro(retro);
+            }
+            RaiseStateChanged();
+        }
+
+        public void SetKnightIntensity(double intensity)
+        {
+            _settings.KnightIntensity = intensity;
+            _settings.Normalize();
+            if (_settings.WallpaperId == "knight")
+            {
+                foreach (var f in _forms) f.PushIntensity(_settings.KnightIntensity);
+            }
+            RaiseStateChanged();
         }
 
         public void SetScale(double scale)
         {
             _settings.Scale = scale;
-            foreach (var f in _forms) f.PushScale(scale);
+            _settings.Normalize();
+            foreach (var f in _forms) f.PushScale(_settings.Scale);
+            RaiseStateChanged();
         }
 
         public void SetHudVisible(bool visible)
         {
             _settings.HudVisible = visible;
-            foreach (var f in _forms) f.PushHudVisible(visible);
+            if (_settings.WallpaperId == "eye")
+            {
+                foreach (var f in _forms) f.PushHudVisible(visible);
+            }
+            RaiseStateChanged();
+        }
+
+        public void SetClickToBlink(bool enabled)
+        {
+            _settings.ClickToBlink = enabled;
+            RaiseStateChanged();
         }
 
         public void SetPaused(bool paused)
@@ -529,9 +647,248 @@ namespace AsciiEyeWallpaper
             RebuildWindows();
         }
 
+        public void ApplyPatch(IDictionary<string, object> patch, string settingsPath, string exePath)
+        {
+            if (patch == null || patch.Count == 0) return;
+
+            var ci = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in patch)
+                ci[kv.Key] = kv.Value;
+
+            bool wallpaperSwitched = false;
+            bool rebuildMonitors = false;
+
+            object val;
+            if (ci.TryGetValue("WallpaperId", out val) && val != null)
+            {
+                string nextId = string.Equals(val.ToString(), "knight", StringComparison.OrdinalIgnoreCase) ? "knight" : "eye";
+                if (!string.Equals(_settings.WallpaperId, nextId, StringComparison.OrdinalIgnoreCase))
+                {
+                    _settings.WallpaperId = nextId;
+                    wallpaperSwitched = true;
+                }
+            }
+
+            if (ci.TryGetValue("Mode", out val) && val != null)
+            {
+                _settings.Mode = val.ToString();
+                _settings.Normalize();
+                if (!wallpaperSwitched && _settings.WallpaperId == "eye")
+                    foreach (var f in _forms) f.PushMode(_settings.Mode);
+            }
+
+            if (ci.TryGetValue("Theme", out val) && val != null)
+            {
+                _settings.Theme = val.ToString();
+                if (!ci.ContainsKey("EyeColor"))
+                    _settings.EyeColor = "";
+                _settings.Normalize();
+                if (!wallpaperSwitched && _settings.WallpaperId == "eye")
+                {
+                    foreach (var f in _forms)
+                    {
+                        if (!ci.ContainsKey("EyeColor"))
+                            f.PushEyeColor("");
+                        f.PushTheme(_settings.Theme);
+                    }
+                }
+            }
+
+            if (ci.TryGetValue("EyeColor", out val))
+            {
+                _settings.EyeColor = WallpaperSettings.NormalizeHexColor(val == null ? "" : val.ToString(), "", allowEmpty: true);
+                if (!wallpaperSwitched && _settings.WallpaperId == "eye")
+                {
+                    foreach (var f in _forms)
+                    {
+                        if (string.IsNullOrEmpty(_settings.EyeColor))
+                        {
+                            f.PushEyeColor("");
+                            f.PushTheme(_settings.Theme);
+                        }
+                        else
+                        {
+                            f.PushEyeColor(_settings.EyeColor);
+                        }
+                    }
+                }
+            }
+
+            if (ci.TryGetValue("BgColor", out val) && val != null)
+            {
+                _settings.BgColor = WallpaperSettings.NormalizeHexColor(val.ToString(), "#000000", allowEmpty: false);
+                if (!wallpaperSwitched && _settings.WallpaperId == "eye")
+                    foreach (var f in _forms) f.PushBgColor(_settings.BgColor);
+            }
+
+            if (ci.TryGetValue("KnightTheme", out val) && val != null)
+            {
+                _settings.KnightTheme = val.ToString();
+                if (!ci.ContainsKey("KnightAccentColor"))
+                    _settings.KnightAccentColor = "";
+                _settings.Normalize();
+                if (!wallpaperSwitched && _settings.WallpaperId == "knight")
+                {
+                    foreach (var f in _forms)
+                    {
+                        if (!ci.ContainsKey("KnightAccentColor"))
+                            f.PushAccentColor("");
+                        f.PushTheme(_settings.KnightTheme);
+                    }
+                }
+            }
+
+            if (ci.TryGetValue("KnightAccentColor", out val))
+            {
+                _settings.KnightAccentColor = WallpaperSettings.NormalizeHexColor(val == null ? "" : val.ToString(), "", allowEmpty: true);
+                if (!wallpaperSwitched && _settings.WallpaperId == "knight")
+                {
+                    foreach (var f in _forms)
+                    {
+                        if (string.IsNullOrEmpty(_settings.KnightAccentColor))
+                        {
+                            f.PushAccentColor("");
+                            f.PushTheme(_settings.KnightTheme);
+                        }
+                        else
+                        {
+                            f.PushAccentColor(_settings.KnightAccentColor);
+                        }
+                    }
+                }
+            }
+
+            if (ci.TryGetValue("KnightBgColor", out val) && val != null)
+            {
+                _settings.KnightBgColor = WallpaperSettings.NormalizeHexColor(val.ToString(), "#06040a", allowEmpty: false);
+                if (!wallpaperSwitched && _settings.WallpaperId == "knight")
+                    foreach (var f in _forms) f.PushBgColor(_settings.KnightBgColor);
+            }
+
+            if (ci.TryGetValue("KnightRetro", out val) && val != null)
+            {
+                bool retro = ToBool(val, _settings.KnightRetro);
+                _settings.KnightRetro = retro;
+                if (!wallpaperSwitched && _settings.WallpaperId == "knight")
+                    foreach (var f in _forms) f.PushRetro(retro);
+            }
+
+            if (ci.TryGetValue("KnightIntensity", out val) && val != null)
+            {
+                _settings.KnightIntensity = ToDouble(val, _settings.KnightIntensity);
+                _settings.Normalize();
+                if (!wallpaperSwitched && _settings.WallpaperId == "knight")
+                    foreach (var f in _forms) f.PushIntensity(_settings.KnightIntensity);
+            }
+
+            if (ci.TryGetValue("Scale", out val) && val != null)
+            {
+                _settings.Scale = ToDouble(val, _settings.Scale);
+                _settings.Normalize();
+                if (!wallpaperSwitched)
+                    foreach (var f in _forms) f.PushScale(_settings.Scale);
+            }
+
+            if (ci.TryGetValue("HudVisible", out val) && val != null)
+            {
+                bool hud = ToBool(val, _settings.HudVisible);
+                _settings.HudVisible = hud;
+                if (!wallpaperSwitched && _settings.WallpaperId == "eye")
+                    foreach (var f in _forms) f.PushHudVisible(hud);
+            }
+
+            if (ci.TryGetValue("ClickToBlink", out val) && val != null)
+            {
+                _settings.ClickToBlink = ToBool(val, _settings.ClickToBlink);
+            }
+
+            if (ci.TryGetValue("PauseOnFullscreen", out val) && val != null)
+            {
+                bool pfs = ToBool(val, _settings.PauseOnFullscreen);
+                _settings.PauseOnFullscreen = pfs;
+                if (!pfs)
+                    foreach (var f in _forms) f.SetAutoPausedByFullscreen(false);
+            }
+
+            if (ci.TryGetValue("Paused", out val) && val != null)
+            {
+                _settings.Paused = ToBool(val, _settings.Paused);
+                foreach (var f in _forms) f.SyncEffectivePauseState();
+            }
+
+            if (ci.TryGetValue("AutoStart", out val) && val != null)
+            {
+                bool autoStart = ToBool(val, _settings.AutoStart);
+                _settings.AutoStart = autoStart;
+                AutorunManager.SetEnabled(autoStart, exePath);
+            }
+
+            if (ci.TryGetValue("MultiMonitorMode", out val) && val != null)
+            {
+                string prev = _settings.MultiMonitorMode;
+                _settings.MultiMonitorMode = val.ToString();
+                _settings.Normalize();
+                bool prevWasAll = prev == "SmartAll" || prev == "SyncedAll";
+                bool nextIsAll = _settings.MultiMonitorMode == "SmartAll" || _settings.MultiMonitorMode == "SyncedAll";
+                if (!(prevWasAll && nextIsAll && _forms.Count == _orderedScreens.Length))
+                {
+                    rebuildMonitors = true;
+                }
+            }
+
+            _settings.Save(settingsPath);
+
+            if (rebuildMonitors)
+            {
+                RebuildWindows();
+                return;
+            }
+
+            if (wallpaperSwitched)
+            {
+                _log("Switching wallpaper live -> " + _settings.WallpaperId);
+                foreach (var f in _forms)
+                    f.NavigateToCurrentWallpaper();
+            }
+
+            RaiseStateChanged();
+        }
+
+        private static bool ToBool(object val, bool fallback)
+        {
+            if (val is bool) return (bool)val;
+            bool parsed;
+            if (bool.TryParse(val.ToString(), out parsed)) return parsed;
+            int n;
+            if (int.TryParse(val.ToString(), out n)) return n != 0;
+            return fallback;
+        }
+
+        private static double ToDouble(object val, double fallback)
+        {
+            if (val is double) return (double)val;
+            if (val is float) return (float)val;
+            if (val is int) return (int)val;
+            if (val is decimal) return (double)(decimal)val;
+            double parsed;
+            if (double.TryParse(val.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out parsed))
+                return parsed;
+            return fallback;
+        }
+
         public void TriggerBlinkAll()
         {
             foreach (var f in _forms) f.TriggerBlink();
+        }
+
+        public void TriggerGlitchAll()
+        {
+            foreach (var f in _forms) f.TriggerGlitch();
+        }
+
+        public void TriggerRageAll()
+        {
+            foreach (var f in _forms) f.TriggerRage();
         }
 
         public bool InvokeIfRequired(Action action)

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
@@ -7,8 +8,18 @@ namespace AsciiEyeWallpaper
 {
     internal sealed class WallpaperSettings
     {
+        private static readonly Regex HexColorRegex = new Regex("^#[0-9a-fA-F]{6}$", RegexOptions.Compiled);
+
+        public string WallpaperId { get; set; }
         public string Mode { get; set; }
         public string Theme { get; set; }
+        public string EyeColor { get; set; }
+        public string BgColor { get; set; }
+        public string KnightTheme { get; set; }
+        public string KnightAccentColor { get; set; }
+        public string KnightBgColor { get; set; }
+        public bool KnightRetro { get; set; }
+        public double KnightIntensity { get; set; }
         public double Scale { get; set; }
         public bool HudVisible { get; set; }
         public bool PauseOnFullscreen { get; set; }
@@ -22,8 +33,16 @@ namespace AsciiEyeWallpaper
 
         public WallpaperSettings()
         {
+            WallpaperId = "eye";
             Mode = "auto";
             Theme = "crimson";
+            EyeColor = "";
+            BgColor = "#000000";
+            KnightTheme = "crimson";
+            KnightAccentColor = "";
+            KnightBgColor = "#06040a";
+            KnightRetro = false;
+            KnightIntensity = 1.0;
             Scale = 1.0;
             HudVisible = false;
             PauseOnFullscreen = true;
@@ -34,13 +53,37 @@ namespace AsciiEyeWallpaper
 
         public void Normalize()
         {
+            if (string.Equals(WallpaperId, "knight", StringComparison.OrdinalIgnoreCase))
+                WallpaperId = "knight";
+            else
+                WallpaperId = "eye";
+
             if (Mode != "human" && Mode != "slit" && Mode != "auto")
                 Mode = "auto";
 
             if (Theme != "crimson" && Theme != "toxic" && Theme != "cyber" && Theme != "amber" && Theme != "violet")
                 Theme = "crimson";
 
-            if (Scale < 0.5 || Scale > 2.0)
+            EyeColor = NormalizeHexColor(EyeColor, "", allowEmpty: true);
+            BgColor = NormalizeHexColor(BgColor, "#000000", allowEmpty: false);
+
+            if (KnightTheme != "crimson" && KnightTheme != "violet" && KnightTheme != "frost" &&
+                KnightTheme != "toxic" && KnightTheme != "amber")
+            {
+                KnightTheme = "crimson";
+            }
+
+            KnightAccentColor = NormalizeHexColor(KnightAccentColor, "", allowEmpty: true);
+            KnightBgColor = NormalizeHexColor(KnightBgColor, "#06040a", allowEmpty: false);
+
+            if (double.IsNaN(KnightIntensity) || double.IsInfinity(KnightIntensity) || KnightIntensity <= 0.0)
+                KnightIntensity = 1.0;
+            else if (KnightIntensity < 0.4)
+                KnightIntensity = 0.4;
+            else if (KnightIntensity > 1.5)
+                KnightIntensity = 1.5;
+
+            if (double.IsNaN(Scale) || double.IsInfinity(Scale) || Scale < 0.5 || Scale > 2.0)
                 Scale = 1.0;
 
             if (string.IsNullOrWhiteSpace(MultiMonitorMode))
@@ -70,6 +113,21 @@ namespace AsciiEyeWallpaper
                 MultiMonitorMode = "SyncedAll";
 
             MonitorMode = MultiMonitorMode;
+        }
+
+        public static string NormalizeHexColor(string input, string fallback, bool allowEmpty)
+        {
+            if (string.IsNullOrWhiteSpace(input))
+                return allowEmpty ? "" : fallback;
+
+            string trimmed = input.Trim();
+            if (!trimmed.StartsWith("#", StringComparison.Ordinal) && trimmed.Length == 6)
+                trimmed = "#" + trimmed;
+
+            if (HexColorRegex.IsMatch(trimmed))
+                return trimmed.ToLowerInvariant();
+
+            return allowEmpty ? "" : fallback;
         }
 
         public static WallpaperSettings Load(string path)

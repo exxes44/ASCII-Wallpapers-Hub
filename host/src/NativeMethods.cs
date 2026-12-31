@@ -47,6 +47,8 @@ namespace AsciiEyeWallpaper
 
         public const uint SMTO_NORMAL = 0x0000;
         public const uint WM_SPAWN_WORKER = 0x052C;
+        public const uint WM_NCLBUTTONDOWN = 0x00A1;
+        public const int HTCAPTION = 2;
 
         public const uint SPI_GETDESKWALLPAPER = 0x0073;
         public const uint SPI_SETDESKWALLPAPER = 0x0014;
@@ -65,6 +67,14 @@ namespace AsciiEyeWallpaper
         public const int SM_YVIRTUALSCREEN = 77;
         public const int SM_CXVIRTUALSCREEN = 78;
         public const int SM_CYVIRTUALSCREEN = 79;
+
+        public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+        public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        public const int DWMWA_BORDER_COLOR = 34;
+        public const int DWMWCP_ROUND = 2;
+
+        public const int WCA_ACCENT_POLICY = 19;
+        public const int ACCENT_ENABLE_ACRYLICBLURBEHIND = 4;
 
         [StructLayout(LayoutKind.Sequential)]
         public struct POINT
@@ -94,6 +104,32 @@ namespace AsciiEyeWallpaper
             public uint dwFlags;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MARGINS
+        {
+            public int cxLeftWidth;
+            public int cxRightWidth;
+            public int cyTopHeight;
+            public int cyBottomHeight;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct ACCENT_POLICY
+        {
+            public int AccentState;
+            public int AccentFlags;
+            public uint GradientColor;
+            public int AnimationId;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct WINDOWCOMPOSITIONATTRIBDATA
+        {
+            public int Attribute;
+            public IntPtr Data;
+            public int SizeOfData;
+        }
+
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 
@@ -112,6 +148,12 @@ namespace AsciiEyeWallpaper
             uint fuFlags,
             uint uTimeout,
             out UIntPtr lpdwResult);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern bool ReleaseCapture();
 
         [DllImport("user32.dll")]
         public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
@@ -171,6 +213,9 @@ namespace AsciiEyeWallpaper
         public static extern IntPtr GetForegroundWindow();
 
         [DllImport("user32.dll")]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
         public static extern bool IsWindow(IntPtr hWnd);
 
         [DllImport("user32.dll")]
@@ -211,6 +256,15 @@ namespace AsciiEyeWallpaper
 
         [DllImport("user32.dll")]
         public static extern bool DestroyIcon(IntPtr handle);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmExtendFrameIntoClientArea(IntPtr hWnd, ref MARGINS pMarInset);
+
+        [DllImport("user32.dll")]
+        public static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WINDOWCOMPOSITIONATTRIBDATA data);
 
         public static string GetClassNameString(IntPtr hWnd)
         {

@@ -10,6 +10,7 @@ namespace AsciiEyeWallpaper
     {
         private const string SingleInstanceMutexName = "Local\\AsciiEyeWallpaperHostMutex_v1";
         private const string StopEventName = "Local\\AsciiEyeWallpaperHostStopEvent_v1";
+        private const string ShowMenuEventName = "Local\\AsciiEyeWallpaperHostShowMenuEvent_v1";
 
         [STAThread]
         private static int Main(string[] args)
@@ -33,15 +34,22 @@ namespace AsciiEyeWallpaper
                 return SignalStopRunningInstance();
             }
 
+            bool menuRequested = args != null && args.Any(a =>
+                string.Equals(a, "--menu", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(a, "/menu", StringComparison.OrdinalIgnoreCase));
+
             bool createdNew;
             using (var mutex = new Mutex(true, SingleInstanceMutexName, out createdNew))
             {
                 if (!createdNew)
                 {
+                    if (menuRequested)
+                        SignalShowMenuRunningInstance();
                     return 0;
                 }
 
                 using (var stopEvent = new EventWaitHandle(false, EventResetMode.ManualReset, StopEventName))
+                using (var showMenuEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowMenuEventName))
                 {
                     Application.EnableVisualStyles();
                     Application.SetCompatibleTextRenderingDefault(false);
@@ -54,7 +62,7 @@ namespace AsciiEyeWallpaper
                     string logPath = Path.Combine(hostRoot, "last-run.log");
 
                     Action<string> log = CreateLogger(logPath);
-                    log("=== ASCII Eye Wallpaper Host started ===");
+                    log("=== Dark Fantasy Wallpaper Hub started ===");
                     log("Exe: " + exePath);
                     log("HostRoot: " + hostRoot);
                     log("WebDir: " + (webDir ?? "<not found>"));
@@ -64,19 +72,39 @@ namespace AsciiEyeWallpaper
                         log("ERROR: web\\index.html not found.");
                         MessageBox.Show(
                             "Не найден файл web\\index.html.\nОжидалось рядом с папкой host\\.",
-                            "ASCII Eye Wallpaper",
+                            "Dark Fantasy Wallpapers",
                             MessageBoxButtons.OK,
                             MessageBoxIcon.Error);
                         return 2;
                     }
 
                     var settings = WallpaperSettings.Load(settingsPath);
-                    var context = new WallpaperAppContext(settings, settingsPath, webDir, exePath, stopEvent, log);
+                    var context = new WallpaperAppContext(
+                        settings,
+                        settingsPath,
+                        webDir,
+                        exePath,
+                        stopEvent,
+                        showMenuEvent,
+                        menuRequested,
+                        log);
                     Application.Run(context);
-                    log("=== ASCII Eye Wallpaper Host exited cleanly ===");
+                    log("=== Dark Fantasy Wallpaper Hub exited cleanly ===");
                     return 0;
                 }
             }
+        }
+
+        private static void SignalShowMenuRunningInstance()
+        {
+            try
+            {
+                using (var ev = EventWaitHandle.OpenExisting(ShowMenuEventName))
+                {
+                    ev.Set();
+                }
+            }
+            catch { }
         }
 
         private static int SignalStopRunningInstance()
@@ -167,10 +195,13 @@ namespace AsciiEyeWallpaper
     internal sealed class WallpaperAppContext : ApplicationContext
     {
         private readonly WallpaperController _controller;
+        private readonly MenuForm _menuForm;
         private readonly TrayManager _tray;
         private readonly EventWaitHandle _stopEvent;
+        private readonly EventWaitHandle _showMenuEvent;
         private readonly Action<string> _log;
         private readonly RegisteredWaitHandle _stopWaitRegistration;
+        private readonly RegisteredWaitHandle _showMenuWaitRegistration;
         private bool _exiting;
 
         public WallpaperAppContext(
@@ -179,14 +210,26 @@ namespace AsciiEyeWallpaper
             string webDir,
             string exePath,
             EventWaitHandle stopEvent,
+            EventWaitHandle showMenuEvent,
+            bool openMenuOnStart,
             Action<string> log)
         {
             _stopEvent = stopEvent;
+            _showMenuEvent = showMenuEvent;
             _log = log;
 
             _controller = new WallpaperController(settings, webDir, log);
             _controller.Start();
-            _tray = new TrayManager(_controller, settings, settingsPath, exePath, RequestExit);
+
+            _menuForm = new MenuForm(_controller, settings, settingsPath, exePath, RequestExit, log);
+            _tray = new TrayManager(
+                _controller,
+                settings,
+                settingsPath,
+                exePath,
+                () => _menuForm.ToggleMenu(),
+                () => _menuForm.ShowMenu(),
+                RequestExit);
 
             _stopWaitRegistration = ThreadPool.RegisterWaitForSingleObject(
                 _stopEvent,
@@ -201,6 +244,25 @@ namespace AsciiEyeWallpaper
                 null,
                 Timeout.Infinite,
                 true);
+
+            _showMenuWaitRegistration = ThreadPool.RegisterWaitForSingleObject(
+                _showMenuEvent,
+                (state, timedOut) =>
+                {
+                    if (!timedOut && !_exiting)
+                    {
+                        _log("ShowMenu signal received via --menu.");
+                        _controller.InvokeIfRequired(() => _menuForm.ShowMenu());
+                    }
+                },
+                null,
+                Timeout.Infinite,
+                false);
+
+            if (openMenuOnStart)
+            {
+                _menuForm.ShowMenu();
+            }
         }
 
         private void RequestExit()
@@ -213,7 +275,9 @@ namespace AsciiEyeWallpaper
             _exiting = true;
 
             try { _stopWaitRegistration.Unregister(null); } catch { }
+            try { _showMenuWaitRegistration.Unregister(null); } catch { }
             try { _tray.Dispose(); } catch { }
+            try { _menuForm.ForceClose(); } catch { }
             try { _controller.ShutdownCleanly(); } catch { }
 
             ExitThread();
@@ -224,7 +288,9 @@ namespace AsciiEyeWallpaper
             if (disposing)
             {
                 try { _stopWaitRegistration.Unregister(null); } catch { }
+                try { _showMenuWaitRegistration.Unregister(null); } catch { }
                 try { _tray.Dispose(); } catch { }
+                try { _menuForm.ForceClose(); } catch { }
                 try { _controller.Dispose(); } catch { }
             }
             base.Dispose(disposing);
