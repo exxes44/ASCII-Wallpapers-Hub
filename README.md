@@ -1,4 +1,4 @@
-# ASCII Wallpapers Hub
+# SeaWallPaperHub
 
 Нативная программа живых **строго ASCII-обоев** для **Windows 10 / 11**, живущая в системном трее. Включает два интерактивных **WebGL2 GPU-шейдера** (без видео и сырых картинок), аккуратное меню управления с выбором цветов и умную работу сразу на нескольких мониторах.
 
@@ -65,8 +65,8 @@
 > **Требования:** Windows 10 / 11 (x64, включая 24H2 / 25H2 / 26H2) и стандартный **Microsoft Edge WebView2 Runtime** (уже встроен в Windows 11). Дополнительная установка `.NET SDK`, `Python` или `Node.js` не требуется.
 
 ```powershell
-git clone https://github.com/exxes44/ascii-eye-wallpaper.git
-cd ascii-eye-wallpaper
+git clone https://github.com/exxes44/SeaWallPaperHub.git
+cd SeaWallPaperHub
 .\Start-Wallpaper.bat
 ```
 
@@ -88,7 +88,7 @@ powershell -ExecutionPolicy Bypass -File .\host\build.ps1
 ## Структура проекта
 
 ```text
-ascii-eye-wallpaper/
+SeaWallPaperHub/
 ├── web/
 │   ├── index.html / eye-engine.js       # ASCII-Глаз (WebGL2 + 2-pass bloom + ярость + гличи)
 │   ├── knight.html / knight-engine.js   # ASCII Рыцарь и Замок (4-pass strict-ASCII WebGL2)
