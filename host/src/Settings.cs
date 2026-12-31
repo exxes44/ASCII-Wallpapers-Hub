@@ -51,12 +51,32 @@ namespace AsciiEyeWallpaper
             MultiMonitorMode = "SmartAll";
         }
 
+        public static readonly string[] SceneWallpaperIds = new[]
+        {
+            "knight", "lighthouse", "samurai", "astronaut", "wolf", "street", "campfire"
+        };
+
+        public static bool IsSceneWallpaper(string id)
+        {
+            if (string.IsNullOrWhiteSpace(id)) return false;
+            string s = id.Trim().ToLowerInvariant();
+            for (int i = 0; i < SceneWallpaperIds.Length; i++)
+            {
+                if (SceneWallpaperIds[i] == s) return true;
+            }
+            return false;
+        }
+
+        public static string NormalizeWallpaperId(string id)
+        {
+            if (IsSceneWallpaper(id))
+                return id.Trim().ToLowerInvariant();
+            return "eye";
+        }
+
         public void Normalize()
         {
-            if (string.Equals(WallpaperId, "knight", StringComparison.OrdinalIgnoreCase))
-                WallpaperId = "knight";
-            else
-                WallpaperId = "eye";
+            WallpaperId = NormalizeWallpaperId(WallpaperId);
 
             if (Mode != "human" && Mode != "slit" && Mode != "auto")
                 Mode = "auto";

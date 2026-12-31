@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>ASCII Wallpapers</title>
+  <title>SeaWallPaperHub</title>
   <link rel="stylesheet" href="menu.css" />
 </head>
 <body>
@@ -18,7 +18,7 @@
             <circle cx="9" cy="9.2" r="1.1" fill="currentColor"/>
           </svg>
         </span>
-        <h1 class="titlebar__name" data-drag="true">ASCII Wallpapers</h1>
+        <h1 class="titlebar__name" data-drag="true">SeaWallPaperHub</h1>
         <span class="titlebar__sep" aria-hidden="true" data-drag="true"></span>
         <span class="titlebar__status" id="status-badge" data-drag="true">
           <span class="status-dot"></span>
@@ -36,36 +36,10 @@
     <!-- Main Content -->
     <main class="menu-body" id="menu-body">
 
-      <!-- 2. Wallpaper Picker -->
+      <!-- 2. Wallpaper Gallery (8 strictly-ASCII scenes) -->
       <section class="group group--wallpapers" aria-label="Выбор обоев">
-        <div class="wallpaper-grid">
-          <button class="wp-card" id="wp-card-eye" type="button" data-wallpaper="eye" aria-pressed="true">
-            <div class="wp-card__media">
-              <img src="assets/thumb-eye.png" alt="ASCII-Глаз" class="wp-card__img" draggable="false" />
-            </div>
-            <div class="wp-card__footer">
-              <span class="wp-card__title">ASCII-Глаз</span>
-              <span class="wp-card__check" aria-hidden="true">
-                <svg viewBox="0 0 12 12" width="10" height="10" fill="none">
-                  <path d="M2.4 6.2 4.9 8.7 9.6 3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </span>
-            </div>
-          </button>
-
-          <button class="wp-card" id="wp-card-knight" type="button" data-wallpaper="knight" aria-pressed="false">
-            <div class="wp-card__media">
-              <img src="assets/thumb-knight.jpg" alt="Рыцарь и Замок" class="wp-card__img" draggable="false" />
-            </div>
-            <div class="wp-card__footer">
-              <span class="wp-card__title">Рыцарь и Замок</span>
-              <span class="wp-card__check" aria-hidden="true">
-                <svg viewBox="0 0 12 12" width="10" height="10" fill="none">
-                  <path d="M2.4 6.2 4.9 8.7 9.6 3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </span>
-            </div>
-          </button>
+        <div class="wallpaper-grid" id="wallpaper-grid">
+          <!-- Populated dynamically by menu.js -->
         </div>
       </section>
 
@@ -160,11 +134,11 @@
         </div>
       </section>
 
-      <!-- 4B. Scene Parameters: ASCII Knight & Castle -->
-      <section class="group scene-panel is-hidden" id="panel-knight" aria-label="Настройки Рыцаря и Замка">
+      <!-- 4B. Scene Parameters: Illustrated ASCII Scenes -->
+      <section class="group scene-panel is-hidden" id="panel-knight" aria-label="Настройки ASCII-сцены">
         <div class="group__head">
           <h2 class="group__title">Сцена</h2>
-          <span class="group__meta">ASCII Рыцарь и Замок</span>
+          <span class="group__meta" id="scene-panel-name">Рыцарь и Замок</span>
         </div>
 
         <div class="slider-row">
@@ -177,7 +151,7 @@
 
         <div class="slider-row">
           <div class="slider-row__head">
-            <span class="slider-row__label">Интенсивность и искры</span>
+            <span class="slider-row__label">Интенсивность эффектов</span>
             <span class="slider-row__value" id="knight-intensity-val">100%</span>
           </div>
           <input class="clean-slider" id="knight-intensity" type="range" min="40" max="150" step="5" value="100" />
@@ -195,7 +169,7 @@
           <svg viewBox="0 0 16 16" width="12" height="12" fill="none">
             <path d="M9 1.6 3.5 9h4.2L7 14.4l5.6-7.4H8.4L9 1.6Z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
           </svg>
-          <span>Вспышка молнии</span>
+          <span id="act-lightning-label">Вспышка молнии</span>
         </button>
       </section>
 

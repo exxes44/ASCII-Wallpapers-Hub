@@ -316,7 +316,7 @@ namespace AsciiEyeWallpaper
             }
 
             bool syncedSoftMode = string.Equals(_settings.MultiMonitorMode, "SyncedAll", StringComparison.OrdinalIgnoreCase);
-            bool isEyeMode = !string.Equals(_settings.WallpaperId, "knight", StringComparison.OrdinalIgnoreCase);
+            bool isEyeMode = !WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId);
 
             foreach (var form in _forms)
             {
@@ -471,14 +471,28 @@ namespace AsciiEyeWallpaper
 
         public void SetWallpaperId(string wallpaperId)
         {
-            string normalized = string.Equals(wallpaperId, "knight", StringComparison.OrdinalIgnoreCase) ? "knight" : "eye";
+            string normalized = WallpaperSettings.NormalizeWallpaperId(wallpaperId);
             if (string.Equals(_settings.WallpaperId, normalized, StringComparison.OrdinalIgnoreCase))
                 return;
 
+            bool prevIsScene = WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId);
+            bool nextIsScene = WallpaperSettings.IsSceneWallpaper(normalized);
             _settings.WallpaperId = normalized;
             _log("WallpaperId changed -> " + normalized);
-            foreach (var f in _forms)
-                f.NavigateToCurrentWallpaper();
+
+            if (prevIsScene && nextIsScene)
+            {
+                foreach (var f in _forms)
+                {
+                    f.PushScene(normalized);
+                    f.ApplyAllSettingsToWeb();
+                }
+            }
+            else
+            {
+                foreach (var f in _forms)
+                    f.NavigateToCurrentWallpaper();
+            }
             RaiseStateChanged();
         }
 
@@ -534,7 +548,7 @@ namespace AsciiEyeWallpaper
             _settings.KnightTheme = theme;
             _settings.KnightAccentColor = "";
             _settings.Normalize();
-            if (_settings.WallpaperId == "knight")
+            if (WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
             {
                 foreach (var f in _forms)
                 {
@@ -548,7 +562,7 @@ namespace AsciiEyeWallpaper
         public void SetKnightAccentColor(string hex)
         {
             _settings.KnightAccentColor = WallpaperSettings.NormalizeHexColor(hex, "", allowEmpty: true);
-            if (_settings.WallpaperId == "knight")
+            if (WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
             {
                 foreach (var f in _forms) f.PushAccentColor(_settings.KnightAccentColor);
             }
@@ -558,7 +572,7 @@ namespace AsciiEyeWallpaper
         public void SetKnightBgColor(string hex)
         {
             _settings.KnightBgColor = WallpaperSettings.NormalizeHexColor(hex, "#06040a", allowEmpty: false);
-            if (_settings.WallpaperId == "knight")
+            if (WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
             {
                 foreach (var f in _forms) f.PushBgColor(_settings.KnightBgColor);
             }
@@ -568,7 +582,7 @@ namespace AsciiEyeWallpaper
         public void SetKnightRetro(bool retro)
         {
             _settings.KnightRetro = retro;
-            if (_settings.WallpaperId == "knight")
+            if (WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
             {
                 foreach (var f in _forms) f.PushRetro(retro);
             }
@@ -579,7 +593,7 @@ namespace AsciiEyeWallpaper
         {
             _settings.KnightIntensity = intensity;
             _settings.Normalize();
-            if (_settings.WallpaperId == "knight")
+            if (WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
             {
                 foreach (var f in _forms) f.PushIntensity(_settings.KnightIntensity);
             }
@@ -656,16 +670,22 @@ namespace AsciiEyeWallpaper
                 ci[kv.Key] = kv.Value;
 
             bool wallpaperSwitched = false;
+            bool sceneHotSwap = false;
             bool rebuildMonitors = false;
 
             object val;
             if (ci.TryGetValue("WallpaperId", out val) && val != null)
             {
-                string nextId = string.Equals(val.ToString(), "knight", StringComparison.OrdinalIgnoreCase) ? "knight" : "eye";
+                string nextId = WallpaperSettings.NormalizeWallpaperId(val.ToString());
                 if (!string.Equals(_settings.WallpaperId, nextId, StringComparison.OrdinalIgnoreCase))
                 {
+                    bool prevIsScene = WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId);
+                    bool nextIsScene = WallpaperSettings.IsSceneWallpaper(nextId);
                     _settings.WallpaperId = nextId;
-                    wallpaperSwitched = true;
+                    if (prevIsScene && nextIsScene)
+                        sceneHotSwap = true;
+                    else
+                        wallpaperSwitched = true;
                 }
             }
 
@@ -727,7 +747,7 @@ namespace AsciiEyeWallpaper
                 if (!ci.ContainsKey("KnightAccentColor"))
                     _settings.KnightAccentColor = "";
                 _settings.Normalize();
-                if (!wallpaperSwitched && _settings.WallpaperId == "knight")
+                if (!wallpaperSwitched && WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
                 {
                     foreach (var f in _forms)
                     {
@@ -741,7 +761,7 @@ namespace AsciiEyeWallpaper
             if (ci.TryGetValue("KnightAccentColor", out val))
             {
                 _settings.KnightAccentColor = WallpaperSettings.NormalizeHexColor(val == null ? "" : val.ToString(), "", allowEmpty: true);
-                if (!wallpaperSwitched && _settings.WallpaperId == "knight")
+                if (!wallpaperSwitched && WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
                 {
                     foreach (var f in _forms)
                     {
@@ -761,7 +781,7 @@ namespace AsciiEyeWallpaper
             if (ci.TryGetValue("KnightBgColor", out val) && val != null)
             {
                 _settings.KnightBgColor = WallpaperSettings.NormalizeHexColor(val.ToString(), "#06040a", allowEmpty: false);
-                if (!wallpaperSwitched && _settings.WallpaperId == "knight")
+                if (!wallpaperSwitched && WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
                     foreach (var f in _forms) f.PushBgColor(_settings.KnightBgColor);
             }
 
@@ -769,7 +789,7 @@ namespace AsciiEyeWallpaper
             {
                 bool retro = ToBool(val, _settings.KnightRetro);
                 _settings.KnightRetro = retro;
-                if (!wallpaperSwitched && _settings.WallpaperId == "knight")
+                if (!wallpaperSwitched && WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
                     foreach (var f in _forms) f.PushRetro(retro);
             }
 
@@ -777,7 +797,7 @@ namespace AsciiEyeWallpaper
             {
                 _settings.KnightIntensity = ToDouble(val, _settings.KnightIntensity);
                 _settings.Normalize();
-                if (!wallpaperSwitched && _settings.WallpaperId == "knight")
+                if (!wallpaperSwitched && WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
                     foreach (var f in _forms) f.PushIntensity(_settings.KnightIntensity);
             }
 
@@ -844,7 +864,13 @@ namespace AsciiEyeWallpaper
                 return;
             }
 
-            if (wallpaperSwitched)
+            if (sceneHotSwap)
+            {
+                _log("Hot-swapping ASCII scene live -> " + _settings.WallpaperId);
+                foreach (var f in _forms)
+                    f.PushScene(_settings.WallpaperId);
+            }
+            else if (wallpaperSwitched)
             {
                 _log("Switching wallpaper live -> " + _settings.WallpaperId);
                 foreach (var f in _forms)

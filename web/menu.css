@@ -216,11 +216,33 @@ input[type="range"]:focus-visible {
   color: var(--text-2);
 }
 
-/* 2. Wallpaper Picker */
+/* 2. Wallpaper Picker (scrollable 2-col strip for 8 scenes: 4 crisp cards visible, scrolls to 4 more) */
 .wallpaper-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  grid-auto-rows: 68px;
+  gap: 7px;
+  max-height: 143px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 3px;
+}
+
+.wallpaper-grid::-webkit-scrollbar {
+  width: 4px;
+}
+
+.wallpaper-grid::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.wallpaper-grid::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 99px;
+}
+
+.wallpaper-grid::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
 }
 
 .wp-card {
@@ -251,7 +273,8 @@ input[type="range"]:focus-visible {
 .wp-card__media {
   position: relative;
   width: 100%;
-  height: 74px;
+  flex: 1;
+  min-height: 42px;
   overflow: hidden;
   background: #000;
 }
@@ -269,17 +292,20 @@ input[type="range"]:focus-visible {
 }
 
 .wp-card__footer {
-  padding: 5px 9px;
+  padding: 3px 7px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
 }
 
 .wp-card__title {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
   color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   transition: color 160ms var(--ease-out);
 }
 

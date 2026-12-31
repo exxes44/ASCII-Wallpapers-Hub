@@ -52,7 +52,7 @@ namespace AsciiEyeWallpaper
             StartPosition = FormStartPosition.Manual;
             KeyPreview = true;
             BackColor = Color.FromArgb(9, 11, 16);
-            Text = "Dark Fantasy Wallpapers — Меню";
+            Text = "SeaWallPaperHub — Меню";
             Size = ComputeScaledSize();
 
             _webView = new WebView2

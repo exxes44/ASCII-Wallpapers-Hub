@@ -269,12 +269,13 @@ namespace AsciiEyeWallpaper
 
         private string BuildWallpaperUrl()
         {
-            if (string.Equals(_settings.WallpaperId, "knight", StringComparison.OrdinalIgnoreCase))
+            if (WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
             {
                 return string.Format(
                     CultureInfo.InvariantCulture,
-                    "https://{0}/knight.html?theme={1}&accentColor={2}&bgColor={3}&retro={4}&intensity={5}&scale={6}",
+                    "https://{0}/knight.html?scene={1}&theme={2}&accentColor={3}&bgColor={4}&retro={5}&intensity={6}&scale={7}",
                     VirtualHostName,
+                    Uri.EscapeDataString(_settings.WallpaperId),
                     Uri.EscapeDataString(_settings.KnightTheme ?? "crimson"),
                     Uri.EscapeDataString(_settings.KnightAccentColor ?? ""),
                     Uri.EscapeDataString(_settings.KnightBgColor ?? "#06040a"),
@@ -401,13 +402,14 @@ namespace AsciiEyeWallpaper
             string pausedStr = effectivePaused ? "true" : "false";
             string js;
 
-            if (string.Equals(_settings.WallpaperId, "knight", StringComparison.OrdinalIgnoreCase))
+            if (WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
             {
                 string retroStr = _settings.KnightRetro ? "true" : "false";
                 string intensityStr = _settings.KnightIntensity.ToString("0.###", CultureInfo.InvariantCulture);
                 js = string.Format(
                     CultureInfo.InvariantCulture,
                     "if(window.AsciiEye){{" +
+                    "if(window.AsciiEye.setScene)window.AsciiEye.setScene('{7}');" +
                     "if(window.AsciiEye.setTheme)window.AsciiEye.setTheme('{0}');" +
                     "if('{1}'!==''){{if(window.AsciiEye.setAccentColor)window.AsciiEye.setAccentColor('{1}');else if(window.AsciiEye.setEyeColor)window.AsciiEye.setEyeColor('{1}');}}" +
                     "if(window.AsciiEye.setBgColor)window.AsciiEye.setBgColor('{2}');" +
@@ -422,7 +424,8 @@ namespace AsciiEyeWallpaper
                     retroStr,
                     intensityStr,
                     scaleStr,
-                    pausedStr);
+                    pausedStr,
+                    EscapeJs(_settings.WallpaperId));
             }
             else
             {
@@ -460,6 +463,11 @@ namespace AsciiEyeWallpaper
                     _syncRetriesLeft = 0;
                 }
             });
+        }
+
+        public void PushScene(string sceneId)
+        {
+            ExecuteScriptSafe("if(window.AsciiEye&&window.AsciiEye.setScene)window.AsciiEye.setScene('" + EscapeJs(sceneId) + "');");
         }
 
         public void PushMode(string mode)

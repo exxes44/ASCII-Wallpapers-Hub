@@ -103,6 +103,12 @@ namespace AsciiEyeWallpaper
             var wallpaperMenu = new ToolStripMenuItem("Обои");
             AddWallpaperItem(wallpaperMenu, "eye", "ASCII-Глаз");
             AddWallpaperItem(wallpaperMenu, "knight", "Рыцарь и Замок");
+            AddWallpaperItem(wallpaperMenu, "lighthouse", "Штормовой Маяк");
+            AddWallpaperItem(wallpaperMenu, "samurai", "Неоновый Ронин");
+            AddWallpaperItem(wallpaperMenu, "astronaut", "Горизонт Событий");
+            AddWallpaperItem(wallpaperMenu, "wolf", "Северный Волк");
+            AddWallpaperItem(wallpaperMenu, "street", "Ночной Токио");
+            AddWallpaperItem(wallpaperMenu, "campfire", "Ночной Костёр");
             menu.Items.Add(wallpaperMenu);
 
             // Мониторы
@@ -223,9 +229,10 @@ namespace AsciiEyeWallpaper
             _pauseItem.Text = _settings.Paused ? "Продолжить" : "Пауза";
             _autorunItem.Checked = AutorunManager.GetCachedOrFallback(_settings.AutoStart);
 
-            string wpName = string.Equals(_settings.WallpaperId, "knight", StringComparison.OrdinalIgnoreCase)
-                ? "Рыцарь и Замок"
-                : "ASCII Eye";
+            string wpName = "SeaWallPaperHub";
+            ToolStripMenuItem activeWpItem;
+            if (_wallpaperItems.TryGetValue(_settings.WallpaperId ?? "eye", out activeWpItem))
+                wpName = activeWpItem.Text;
             string status = _settings.Paused
                 ? "на паузе"
                 : (_controller.IsAnyAutoPausedByFullscreen ? "авто-пауза" : "активны");
