@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ASCII Eye Wallpaper</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main id="stage" aria-label="Interactive ASCII Eye">
+    <canvas id="eye-canvas"></canvas>
+
+    <!-- Minimal Terminal HUD (OFF by default; toggle with H or window.AsciiEye.setHudVisible(true)) -->
+    <div id="hud" class="hud hud--hidden" aria-hidden="true">
+      <div class="hud__row hud__row--top">
+        <div class="hud__block hud__block--left">
+          <div class="hud__line">
+            <span class="hud__rec-dot" aria-hidden="true"></span>
+            <span class="hud__tag">REC</span>
+            <span class="hud__sep">//</span>
+            <span id="hud-title" class="hud__title">01 CRIMSON EYE</span>
+          </div>
+          <div class="hud__subline" id="hud-status">TRACKING</div>
+        </div>
+
+        <div class="hud__block hud__block--right">
+          <div class="hud__line">
+            <span id="hud-fps">60 FPS</span>
+            <span class="hud__sep">&nbsp;&nbsp;</span>
+            <span id="hud-res">1920x1080</span>
+          </div>
+          <div class="hud__subline" id="hud-activity">INTERACTIVE</div>
+        </div>
+      </div>
+
+      <div class="hud__row hud__row--bottom">
+        <div class="hud__block hud__block--left">
+          <span class="hud__meta">ASCII</span>
+          <span class="hud__meta" id="hud-mode">MODE HUMAN</span>
+          <span class="hud__meta" id="hud-theme">THEME CRIMSON</span>
+          <span class="hud__meta" id="hud-scale">SCALE 1.00</span>
+        </div>
+        <div class="hud__block hud__block--right">
+          <span class="hud__hint">[1-3] MODE &nbsp; [T] THEME &nbsp; [G] GLITCH &nbsp; [R] RAGE &nbsp; [H] HUD &nbsp; [SPC] BLINK</span>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="eye-engine.js"></script>
+</body>
+</html>

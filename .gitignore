@@ -1,0 +1,22 @@
+# Compiled binaries & NuGet WebView2 runtime libraries (auto-downloaded by host/build.ps1)
+host/bin/
+host/lib/
+host/obj/
+
+# Local runtime state & logs
+host/last-run.log
+host/settings.json
+*.log
+
+# Personal local backups & private desktop captures
+backup-original-wallpaper.*
+static-fallback-eye.png
+Restore-Original-Wallpaper.bat
+preview/
+
+# IDE & OS clutter
+.vs/
+.vscode/
+Thumbs.db
+Desktop.ini
+*.user

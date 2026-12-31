@@ -1,0 +1,657 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Win32;
+
+namespace AsciiEyeWallpaper
+{
+    internal sealed class WallpaperController : IDisposable
+    {
+        private readonly WallpaperSettings _settings;
+        private readonly string _webDir;
+        private readonly Action<string> _log;
+        private readonly List<WallpaperForm> _forms = new List<WallpaperForm>();
+        private readonly Dictionary<int, MonitorGazePhase> _lastLoggedPhase = new Dictionary<int, MonitorGazePhase>();
+
+        private readonly Timer _gazeTimer;
+        private readonly Timer _fullscreenTimer;
+        private readonly Timer _displayChangeDebounce;
+        private readonly Timer _bootPriorityResetTimer;
+        private readonly Timer _explorerRestartDebounce;
+        private readonly ShellBroadcastWindow _shellBroadcastWindow;
+        private readonly Stopwatch _frameClock = Stopwatch.StartNew();
+        private int _healthTickCounter;
+
+        private Task<CoreWebView2Environment> _sharedEnvTask;
+        private Screen[] _orderedScreens = new Screen[0];
+
+        private long _lastTickMs;
+        private Point _lastCursorPos;
+        private bool _hasLastCursor;
+        private bool _lastLeftDown;
+        private DateTime _lastClickBlinkUtc = DateTime.MinValue;
+        private bool _disposed;
+
+        public event Action StateChanged;
+        public event Action MonitorsChanged;
+
+        public Screen[] OrderedScreens { get { return _orderedScreens; } }
+
+        public bool IsAnyAutoPausedByFullscreen
+        {
+            get { return _forms.Any(f => f.IsAutoPausedByFullscreen); }
+        }
+
+        public int ActiveWindowCount { get { return _forms.Count; } }
+
+        public WallpaperController(WallpaperSettings settings, string webDir, Action<string> log)
+        {
+            _settings = settings;
+            _webDir = webDir;
+            _log = log ?? delegate { };
+
+            _gazeTimer = new Timer { Interval = 16 }; // ~60 Hz
+            _gazeTimer.Tick += GazeTimer_Tick;
+
+            _fullscreenTimer = new Timer { Interval = 500 };
+            _fullscreenTimer.Tick += FullscreenTimer_Tick;
+
+            _displayChangeDebounce = new Timer { Interval = 450 };
+            _displayChangeDebounce.Tick += (s, e) =>
+            {
+                _displayChangeDebounce.Stop();
+                if (!_disposed)
+                {
+                    _log("Display configuration changed; rebuilding monitor windows.");
+                    RebuildWindows();
+                }
+            };
+
+            _bootPriorityResetTimer = new Timer { Interval = 6000 };
+            _bootPriorityResetTimer.Tick += (s, e) =>
+            {
+                _bootPriorityResetTimer.Stop();
+                RestoreNormalProcessPriority();
+            };
+
+            _explorerRestartDebounce = new Timer { Interval = 350 };
+            _explorerRestartDebounce.Tick += (s, e) =>
+            {
+                _explorerRestartDebounce.Stop();
+                if (!_disposed)
+                {
+                    _log("Explorer TaskbarCreated broadcast received; verifying/re-attaching all wallpaper windows.");
+                    foreach (var f in _forms)
+                    {
+                        f.EnsureAttachedAndOrdered();
+                    }
+                }
+            };
+
+            // Hidden top-level window receives HWND_BROADCAST TaskbarCreated messages (WS_CHILD WallpaperForms cannot!).
+            _shellBroadcastWindow = new ShellBroadcastWindow(ScheduleExplorerReattach);
+
+            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        }
+
+        private void ScheduleExplorerReattach()
+        {
+            if (_disposed) return;
+            _explorerRestartDebounce.Stop();
+            _explorerRestartDebounce.Start();
+        }
+
+        public void Start()
+        {
+            // Temporarily elevate startup priority while WebView2 warms up during Windows logon,
+            // then drop cleanly back to Normal once live frames are painting.
+            try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.AboveNormal; } catch { }
+            _bootPriorityResetTimer.Start();
+
+            // Kick off WebView2 environment creation IMMEDIATELY in parallel with desktop discovery & form setup!
+            GetSharedEnvironmentAsync();
+
+            RebuildWindows();
+            _lastTickMs = _frameClock.ElapsedMilliseconds;
+            _gazeTimer.Start();
+            _fullscreenTimer.Start();
+        }
+
+        private void RestoreNormalProcessPriority()
+        {
+            try
+            {
+                var p = Process.GetCurrentProcess();
+                if (p.PriorityClass != ProcessPriorityClass.Normal)
+                {
+                    p.PriorityClass = ProcessPriorityClass.Normal;
+                    _log("Boot warmup complete; restored process priority to Normal.");
+                }
+            }
+            catch { }
+        }
+
+        private void CheckAllFirstFramesRevealed()
+        {
+            if (_forms.Count > 0 && _forms.All(f => f.IsFirstFrameRevealed))
+            {
+                try { _bootPriorityResetTimer.Stop(); } catch { }
+                RestoreNormalProcessPriority();
+            }
+        }
+
+        private Task<CoreWebView2Environment> GetSharedEnvironmentAsync()
+        {
+            if (_sharedEnvTask == null)
+            {
+                string userDataFolder = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "AsciiEyeWallpaper",
+                    "WebView2");
+                Directory.CreateDirectory(userDataFolder);
+
+                var options = new CoreWebView2EnvironmentOptions(
+                    "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding");
+
+                _sharedEnvTask = CoreWebView2Environment.CreateAsync(null, userDataFolder, options);
+            }
+            return _sharedEnvTask;
+        }
+
+        public static Screen[] GetOrderedScreens()
+        {
+            Screen[] all = Screen.AllScreens;
+            if (all == null || all.Length == 0)
+                return new Screen[0];
+
+            return all
+                .OrderBy(s => s.Bounds.Left)
+                .ThenBy(s => s.Bounds.Top)
+                .ToArray();
+        }
+
+        public void RebuildWindows()
+        {
+            if (_disposed) return;
+
+            _orderedScreens = GetOrderedScreens();
+            _log("Detected " + _orderedScreens.Length + " monitor(s); MultiMonitorMode=" + _settings.MultiMonitorMode);
+            for (int i = 0; i < _orderedScreens.Length; i++)
+            {
+                var sc = _orderedScreens[i];
+                _log(string.Format(
+                    "  Screen[{0}]: {1} Primary={2} Bounds=({3},{4},{5}x{6})",
+                    i, sc.DeviceName, sc.Primary, sc.Bounds.X, sc.Bounds.Y, sc.Bounds.Width, sc.Bounds.Height));
+            }
+
+            CloseAllForms(refreshDesktop: _forms.Count > 0);
+            _lastLoggedPhase.Clear();
+
+            var selected = ResolveTargetScreens(_orderedScreens, _settings.MultiMonitorMode);
+            foreach (var pair in selected)
+            {
+                int idx = pair.Key;
+                Screen screen = pair.Value;
+
+                var form = new WallpaperForm(
+                    idx,
+                    screen,
+                    _settings,
+                    _webDir,
+                    GetSharedEnvironmentAsync,
+                    _log);
+
+                form.StateChanged += RaiseStateChanged;
+                form.DisplayChangedRequested += ScheduleDisplayRebuild;
+                form.FirstFrameRevealed += CheckAllFirstFramesRevealed;
+                _forms.Add(form);
+                form.Show();
+            }
+
+            RaiseMonitorsChanged();
+            RaiseStateChanged();
+        }
+
+        private static List<KeyValuePair<int, Screen>> ResolveTargetScreens(Screen[] ordered, string mode)
+        {
+            var result = new List<KeyValuePair<int, Screen>>();
+            if (ordered == null || ordered.Length == 0)
+                return result;
+
+            if (!string.IsNullOrEmpty(mode) && mode.StartsWith("monitor:", StringComparison.OrdinalIgnoreCase))
+            {
+                int idx;
+                if (int.TryParse(mode.Substring("monitor:".Length), out idx) && idx >= 0 && idx < ordered.Length)
+                {
+                    result.Add(new KeyValuePair<int, Screen>(idx, ordered[idx]));
+                    return result;
+                }
+            }
+
+            // Default for SmartAll and SyncedAll: one embedded eye window per monitor!
+            for (int i = 0; i < ordered.Length; i++)
+            {
+                result.Add(new KeyValuePair<int, Screen>(i, ordered[i]));
+            }
+            return result;
+        }
+
+        private void OnDisplaySettingsChanged(object sender, EventArgs e)
+        {
+            ScheduleDisplayRebuild();
+        }
+
+        private void ScheduleDisplayRebuild()
+        {
+            if (_disposed) return;
+            var first = _forms.FirstOrDefault();
+            if (first != null && first.IsHandleCreated && first.InvokeRequired)
+            {
+                try { first.BeginInvoke(new Action(ScheduleDisplayRebuild)); } catch { }
+                return;
+            }
+            _displayChangeDebounce.Stop();
+            _displayChangeDebounce.Start();
+        }
+
+        private void GazeTimer_Tick(object sender, EventArgs e)
+        {
+            if (_disposed || _forms.Count == 0 || _settings.Paused)
+                return;
+
+            long nowMs = _frameClock.ElapsedMilliseconds;
+            double dt = Math.Max(0.004, Math.Min(0.10, (nowMs - _lastTickMs) / 1000.0));
+            _lastTickMs = nowMs;
+
+            NativeMethods.POINT ptRaw;
+            if (!NativeMethods.GetCursorPos(out ptRaw))
+                return;
+
+            Point cursorPt = new Point(ptRaw.X, ptRaw.Y);
+            double cursorSpeed = 0.0;
+            if (_hasLastCursor)
+            {
+                double dx = cursorPt.X - _lastCursorPos.X;
+                double dy = cursorPt.Y - _lastCursorPos.Y;
+                cursorSpeed = Math.Sqrt(dx * dx + dy * dy) / dt;
+            }
+            _lastCursorPos = cursorPt;
+            _hasLastCursor = true;
+
+            // Optional desktop click-to-blink on the monitor where the user clicked the desktop.
+            bool leftDown = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) != 0;
+            if (_settings.ClickToBlink && leftDown && !_lastLeftDown)
+            {
+                if ((DateTime.UtcNow - _lastClickBlinkUtc).TotalMilliseconds > 280 && IsDesktopForeground())
+                {
+                    _lastClickBlinkUtc = DateTime.UtcNow;
+                    var clickedForm = _forms.FirstOrDefault(f => f.TargetScreenBounds.Contains(cursorPt)) ?? _forms.FirstOrDefault();
+                    if (clickedForm != null)
+                        clickedForm.TriggerBlink();
+                }
+            }
+            _lastLeftDown = leftDown;
+
+            // Determine active screen & normalized cursor position on that active screen.
+            Screen activeScreen = _orderedScreens.FirstOrDefault(s => s.Bounds.Contains(cursorPt));
+            if (activeScreen == null && _orderedScreens.Length > 0)
+                activeScreen = _orderedScreens[0];
+
+            double activeNx = 0.5;
+            double activeNy = 0.5;
+            if (activeScreen != null)
+            {
+                Rectangle ab = activeScreen.Bounds;
+                activeNx = Clamp01((double)(cursorPt.X - ab.Left) / Math.Max(1, ab.Width));
+                activeNy = Clamp01((double)(cursorPt.Y - ab.Top) / Math.Max(1, ab.Height));
+            }
+
+            bool syncedSoftMode = string.Equals(_settings.MultiMonitorMode, "SyncedAll", StringComparison.OrdinalIgnoreCase);
+
+            foreach (var form in _forms)
+            {
+                if (!form.IsWebViewReady || form.GetEffectivePaused())
+                    continue;
+
+                bool cursorIsHere = form.TargetScreenBounds.Contains(cursorPt);
+
+                // In single-monitor mode (only 1 form and user picked a specific monitor), use SmartAll
+                // behavior when cursor leaves that monitor so it doesn't stay pinned to the edge either!
+                GazeSample sample = form.GazeState.Update(
+                    dt,
+                    form.TargetScreenBounds,
+                    cursorPt,
+                    cursorSpeed,
+                    cursorIsHere,
+                    activeNx,
+                    activeNy,
+                    syncedSoftMode);
+
+                MonitorGazePhase prevPhase;
+                if (!_lastLoggedPhase.TryGetValue(form.MonitorIndex, out prevPhase) || prevPhase != sample.Phase)
+                {
+                    _lastLoggedPhase[form.MonitorIndex] = sample.Phase;
+                    _log(string.Format(
+                        CultureInfo.InvariantCulture,
+                        "[Mon {0}] Gaze phase -> {1} (nx={2:0.000}, ny={3:0.000}, cursor={4},{5})",
+                        form.MonitorIndex, sample.Phase, sample.Nx, sample.Ny, cursorPt.X, cursorPt.Y));
+                }
+
+                form.PushCursorNormalized(sample.Nx, sample.Ny);
+                if (sample.RequestBlink)
+                {
+                    form.TriggerBlink();
+                }
+            }
+        }
+
+        private void FullscreenTimer_Tick(object sender, EventArgs e)
+        {
+            if (_disposed || _forms.Count == 0)
+                return;
+
+            // Every ~3s verify wallpaper parent/Z-order integrity (recovers silently if Explorer reorders Progman children).
+            _healthTickCounter++;
+            if (_healthTickCounter >= 6)
+            {
+                _healthTickCounter = 0;
+                foreach (var f in _forms)
+                {
+                    f.EnsureAttachedAndOrdered();
+                }
+            }
+
+            if (!_settings.PauseOnFullscreen)
+            {
+                foreach (var f in _forms)
+                    f.SetAutoPausedByFullscreen(false);
+                return;
+            }
+
+            Rectangle? fullscreenMonRect = GetForegroundFullscreenMonitorRect();
+            foreach (var form in _forms)
+            {
+                bool pauseThis = fullscreenMonRect.HasValue && fullscreenMonRect.Value.IntersectsWith(form.TargetScreenBounds);
+                form.SetAutoPausedByFullscreen(pauseThis);
+            }
+        }
+
+        private Rectangle? GetForegroundFullscreenMonitorRect()
+        {
+            IntPtr fg = NativeMethods.GetForegroundWindow();
+            if (fg == IntPtr.Zero || !NativeMethods.IsWindowVisible(fg) || NativeMethods.IsIconic(fg))
+                return null;
+
+            foreach (var f in _forms)
+            {
+                if (f.IsHandleCreated && fg == f.Handle)
+                    return null;
+            }
+
+            string cls = NativeMethods.GetClassNameString(fg);
+            if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+                cls == "Shell_SecondaryTrayWnd" || cls == "NotifyIconOverflowWindow" ||
+                cls == "TopLevelWindowForOverflowXamlIsland")
+            {
+                return null;
+            }
+
+            // Ignore tool/transparent/overlay windows (e.g., custom taskbars, widgets, overlays).
+            long fgEx = NativeMethods.GetWindowLongPtr(fg, NativeMethods.GWL_EXSTYLE);
+            if ((fgEx & (long)(NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_TRANSPARENT)) != 0)
+                return null;
+
+            uint pid;
+            NativeMethods.GetWindowThreadProcessId(fg, out pid);
+            if (pid == (uint)Process.GetCurrentProcess().Id)
+                return null;
+
+            try
+            {
+                using (var proc = Process.GetProcessById((int)pid))
+                {
+                    string pname = proc.ProcessName;
+                    if (string.Equals(pname, "explorer", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(pname, "smooth", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(pname, "SearchHost", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(pname, "StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(pname, "ShellExperienceHost", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(pname, "TextInputHost", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return null;
+                    }
+                }
+            }
+            catch
+            {
+                // Access denied on elevated process (e.g., fullscreen game) -> keep checking rect!
+            }
+
+            NativeMethods.RECT fgRect;
+            if (!NativeMethods.GetWindowRect(fg, out fgRect))
+                return null;
+
+            if (fgRect.Width <= 0 || fgRect.Height <= 0)
+                return null;
+
+            IntPtr hMon = NativeMethods.MonitorFromWindow(fg, NativeMethods.MONITOR_DEFAULTTONEAREST);
+            var mi = new NativeMethods.MONITORINFO();
+            mi.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(NativeMethods.MONITORINFO));
+            if (!NativeMethods.GetMonitorInfo(hMon, ref mi))
+                return null;
+
+            bool coversMonitor =
+                fgRect.Left <= mi.rcMonitor.Left &&
+                fgRect.Top <= mi.rcMonitor.Top &&
+                fgRect.Right >= mi.rcMonitor.Right &&
+                fgRect.Bottom >= mi.rcMonitor.Bottom;
+
+            if (!coversMonitor)
+                return null;
+
+            return Rectangle.FromLTRB(
+                mi.rcMonitor.Left, mi.rcMonitor.Top, mi.rcMonitor.Right, mi.rcMonitor.Bottom);
+        }
+
+        private static bool IsDesktopForeground()
+        {
+            IntPtr fg = NativeMethods.GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
+            string cls = NativeMethods.GetClassNameString(fg);
+            return cls == "Progman" || cls == "WorkerW" || cls == "SysListView32";
+        }
+
+        public void SetMode(string mode)
+        {
+            _settings.Mode = mode;
+            foreach (var f in _forms) f.PushMode(mode);
+        }
+
+        public void SetTheme(string theme)
+        {
+            _settings.Theme = theme;
+            foreach (var f in _forms) f.PushTheme(theme);
+        }
+
+        public void SetScale(double scale)
+        {
+            _settings.Scale = scale;
+            foreach (var f in _forms) f.PushScale(scale);
+        }
+
+        public void SetHudVisible(bool visible)
+        {
+            _settings.HudVisible = visible;
+            foreach (var f in _forms) f.PushHudVisible(visible);
+        }
+
+        public void SetPaused(bool paused)
+        {
+            _settings.Paused = paused;
+            foreach (var f in _forms) f.SyncEffectivePauseState();
+            RaiseStateChanged();
+        }
+
+        public void SetPauseOnFullscreen(bool enabled)
+        {
+            _settings.PauseOnFullscreen = enabled;
+            if (!enabled)
+            {
+                foreach (var f in _forms) f.SetAutoPausedByFullscreen(false);
+            }
+            RaiseStateChanged();
+        }
+
+        public void SetMultiMonitorMode(string multiMonitorMode)
+        {
+            string prev = _settings.MultiMonitorMode;
+            _settings.MultiMonitorMode = multiMonitorMode;
+            _settings.Normalize();
+
+            bool prevWasAll = prev == "SmartAll" || prev == "SyncedAll";
+            bool nextIsAll = _settings.MultiMonitorMode == "SmartAll" || _settings.MultiMonitorMode == "SyncedAll";
+
+            if (prevWasAll && nextIsAll && _forms.Count == _orderedScreens.Length)
+            {
+                // Switching between SmartAll and SyncedAll needs zero window teardown!
+                _log("Switched multi-monitor gaze mode: " + prev + " -> " + _settings.MultiMonitorMode);
+                RaiseStateChanged();
+                return;
+            }
+
+            RebuildWindows();
+        }
+
+        public void TriggerBlinkAll()
+        {
+            foreach (var f in _forms) f.TriggerBlink();
+        }
+
+        public bool InvokeIfRequired(Action action)
+        {
+            var first = _forms.FirstOrDefault(f => f.IsHandleCreated && !f.IsDisposed);
+            if (first != null && first.InvokeRequired)
+            {
+                try
+                {
+                    first.BeginInvoke(action);
+                    return true;
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        private void CloseAllForms(bool refreshDesktop)
+        {
+            foreach (var f in _forms)
+            {
+                try
+                {
+                    f.StateChanged -= RaiseStateChanged;
+                    f.DisplayChangedRequested -= ScheduleDisplayRebuild;
+                    f.FirstFrameRevealed -= CheckAllFirstFramesRevealed;
+                    f.ShutdownCleanly(refreshDesktop: false);
+                    f.Dispose();
+                }
+                catch { }
+            }
+            _forms.Clear();
+
+            if (refreshDesktop)
+            {
+                DesktopEmbedder.RefreshDesktopWallpaper();
+            }
+        }
+
+        public void ShutdownCleanly()
+        {
+            if (_disposed) return;
+            _disposed = true;
+
+            _log("Shutting down wallpaper host cleanly (" + _forms.Count + " window(s))...");
+            try { SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged; } catch { }
+            try { _gazeTimer.Stop(); _gazeTimer.Dispose(); } catch { }
+            try { _fullscreenTimer.Stop(); _fullscreenTimer.Dispose(); } catch { }
+            try { _displayChangeDebounce.Stop(); _displayChangeDebounce.Dispose(); } catch { }
+            try { _bootPriorityResetTimer.Stop(); _bootPriorityResetTimer.Dispose(); } catch { }
+            try { _explorerRestartDebounce.Stop(); _explorerRestartDebounce.Dispose(); } catch { }
+            try { _shellBroadcastWindow.Dispose(); } catch { }
+
+            CloseAllForms(refreshDesktop: true);
+        }
+
+        private sealed class ShellBroadcastWindow : NativeWindow, IDisposable
+        {
+            private readonly uint _taskbarCreatedMsg;
+            private readonly Action _onTaskbarCreated;
+
+            public ShellBroadcastWindow(Action onTaskbarCreated)
+            {
+                _onTaskbarCreated = onTaskbarCreated;
+                _taskbarCreatedMsg = NativeMethods.RegisterWindowMessage("TaskbarCreated");
+
+                var cp = new CreateParams
+                {
+                    Caption = "AsciiEyeShellListener",
+                    X = 0,
+                    Y = 0,
+                    Width = 0,
+                    Height = 0,
+                    Style = unchecked((int)NativeMethods.WS_POPUP),
+                    ExStyle = (int)(NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE)
+                };
+                CreateHandle(cp);
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                if (_taskbarCreatedMsg != 0 && m.Msg == (int)_taskbarCreatedMsg)
+                {
+                    var cb = _onTaskbarCreated;
+                    if (cb != null) cb();
+                }
+                base.WndProc(ref m);
+            }
+
+            public void Dispose()
+            {
+                if (Handle != IntPtr.Zero)
+                {
+                    try { DestroyHandle(); } catch { }
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            ShutdownCleanly();
+        }
+
+        private void RaiseStateChanged()
+        {
+            var h = StateChanged;
+            if (h != null) h();
+        }
+
+        private void RaiseMonitorsChanged()
+        {
+            var h = MonitorsChanged;
+            if (h != null) h();
+        }
+
+        private static double Clamp01(double v)
+        {
+            if (v < 0.0) return 0.0;
+            if (v > 1.0) return 1.0;
+            return v;
+        }
+    }
+}

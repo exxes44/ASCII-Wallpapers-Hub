@@ -1,0 +1,188 @@
+:root {
+  --hud-accent: #ff3b1f;
+  --hud-bright: #ff9e66;
+  --hud-dim: rgba(255, 68, 40, 0.62);
+  --hud-glow: rgba(255, 42, 16, 0.45);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #000000;
+  color: var(--hud-accent);
+  font-family: "Cascadia Mono", "Consolas", "Lucida Console", "Courier New", monospace;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+#stage {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  background: #000000;
+  overflow: hidden;
+}
+
+#eye-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #000000;
+  image-rendering: crisp-edges;
+}
+
+/* Minimal terminal HUD overlay (hidden by default for clean wallpaper mode) */
+.hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 20px 26px;
+  font-size: 12px;
+  line-height: 1.45;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--hud-bright);
+  text-shadow: 0 0 8px var(--hud-glow), 0 0 2px rgba(0, 0, 0, 0.9);
+  opacity: 1;
+  transition: opacity 180ms ease;
+}
+
+.hud--hidden {
+  display: none;
+  opacity: 0;
+}
+
+.hud__row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.hud__row--bottom {
+  align-items: flex-end;
+  font-size: 11px;
+  color: var(--hud-dim);
+}
+
+.hud__block {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.hud__row--bottom .hud__block {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.hud__block--right {
+  text-align: right;
+  align-items: flex-end;
+}
+
+.hud__line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+}
+
+.hud__rec-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--hud-accent);
+  box-shadow: 0 0 8px var(--hud-accent);
+  animation: hud-pulse 1.4s ease-in-out infinite;
+}
+
+.hud__tag {
+  color: var(--hud-accent);
+}
+
+.hud__sep {
+  color: var(--hud-dim);
+}
+
+.hud__title {
+  color: var(--hud-bright);
+}
+
+.hud__subline {
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  color: var(--hud-dim);
+}
+
+.hud__meta {
+  white-space: nowrap;
+}
+
+.hud__hint {
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
+@keyframes hud-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.82);
+  }
+}
+
+/* Theme HUD tint overrides */
+body[data-theme="crimson"] {
+  --hud-accent: #ff3018;
+  --hud-bright: #ff9a62;
+  --hud-dim: rgba(255, 76, 48, 0.65);
+  --hud-glow: rgba(255, 36, 12, 0.5);
+}
+
+body[data-theme="toxic"] {
+  --hud-accent: #44ff33;
+  --hud-bright: #c5ff7a;
+  --hud-dim: rgba(96, 255, 76, 0.65);
+  --hud-glow: rgba(52, 255, 32, 0.45);
+}
+
+body[data-theme="cyber"] {
+  --hud-accent: #18d8ff;
+  --hud-bright: #a6f2ff;
+  --hud-dim: rgba(40, 212, 255, 0.65);
+  --hud-glow: rgba(16, 200, 255, 0.45);
+}
+
+body[data-theme="amber"] {
+  --hud-accent: #ff9d14;
+  --hud-bright: #ffe08a;
+  --hud-dim: rgba(255, 174, 52, 0.68);
+  --hud-glow: rgba(255, 148, 12, 0.48);
+}
+
+body[data-theme="violet"] {
+  --hud-accent: #c44dff;
+  --hud-bright: #f0b3ff;
+  --hud-dim: rgba(200, 102, 255, 0.68);
+  --hud-glow: rgba(182, 56, 255, 0.48);
+}
