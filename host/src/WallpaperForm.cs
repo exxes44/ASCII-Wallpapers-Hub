@@ -16,13 +16,15 @@ namespace AsciiEyeWallpaper
         private const string VirtualHostName = "asciieye.local";
 
         private readonly WallpaperSettings _settings;
-        private readonly string _webDir;
+        private readonly Func<string> _webDirProvider;
+        private readonly Func<string, WallpaperCatalogEntry> _catalogLookup;
         private readonly Func<Task<CoreWebView2Environment>> _envProvider;
         private readonly Action<string> _log;
         private readonly DesktopEmbedder _embedder = new DesktopEmbedder();
         private readonly uint _taskbarCreatedMsg;
 
         private WebView2 _webView;
+        private string _mappedWebDir;
         private Timer _syncRetryTimer;
         private Timer _attachRetryTimer;
         private Timer _postAttachVerifyTimer;
@@ -62,7 +64,8 @@ namespace AsciiEyeWallpaper
             int monitorIndex,
             Screen screen,
             WallpaperSettings settings,
-            string webDir,
+            Func<string> webDirProvider,
+            Func<string, WallpaperCatalogEntry> catalogLookup,
             Func<Task<CoreWebView2Environment>> envProvider,
             Action<string> log)
         {
@@ -73,7 +76,8 @@ namespace AsciiEyeWallpaper
             GazeState = new SmartGazeState(monitorIndex);
 
             _settings = settings;
-            _webDir = webDir;
+            _webDirProvider = webDirProvider;
+            _catalogLookup = catalogLookup;
             _envProvider = envProvider;
             _log = log ?? delegate { };
             _taskbarCreatedMsg = NativeMethods.RegisterWindowMessage("TaskbarCreated");
@@ -178,8 +182,6 @@ namespace AsciiEyeWallpaper
         public void AttachToDesktop()
         {
             if (_isClosing || !IsHandleCreated) return;
-            // Start with alpha=1 on Win11 Raised Desktop until WebGL2 paints its first frame,
-            // so the exact-match static desktop wallpaper stays visible with zero black flash!
             byte initialAlpha = _firstFrameRevealed ? (byte)255 : (byte)1;
             LastEmbedResult = _embedder.Attach(Handle, TargetScreenBounds, initialAlpha);
             _log("[Mon " + MonitorIndex + "] " + LastEmbedResult.Message);
@@ -237,7 +239,6 @@ namespace AsciiEyeWallpaper
             _firstFrameRevealed = true;
             try { _revealFallbackTimer.Stop(); } catch { }
 
-            // Only reveal visually if already attached behind desktop icons (prevents revealing as a top-level window on cold boot!).
             if (IsHandleCreated && LastEmbedResult != null && LastEmbedResult.Success)
             {
                 _embedder.SetWindowAlpha(Handle, 255);
@@ -267,16 +268,63 @@ namespace AsciiEyeWallpaper
             }
         }
 
+        private WallpaperCatalogEntry ResolveCurrentEntry()
+        {
+            WallpaperCatalogEntry entry = _catalogLookup != null ? _catalogLookup(_settings.WallpaperId) : null;
+            if (entry != null) return entry;
+
+            if (string.Equals(_settings.WallpaperId, "spider", StringComparison.OrdinalIgnoreCase))
+            {
+                return new WallpaperCatalogEntry
+                {
+                    Id = "spider", Kind = "procedural", Entry = "spider.html", DefaultTheme = "toxic"
+                };
+            }
+
+            if (WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
+            {
+                return new WallpaperCatalogEntry
+                {
+                    Id = _settings.WallpaperId, Kind = "illustrated", Entry = "knight.html", Scene = _settings.WallpaperId, DefaultTheme = "crimson"
+                };
+            }
+
+            return new WallpaperCatalogEntry
+            {
+                Id = "eye", Kind = "procedural", Entry = "index.html", DefaultTheme = "crimson"
+            };
+        }
+
         private string BuildWallpaperUrl()
         {
-            if (WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
+            WallpaperCatalogEntry entry = ResolveCurrentEntry();
+            string entryFile = string.IsNullOrWhiteSpace(entry.Entry) ? "index.html" : entry.Entry.TrimStart('/');
+
+            if (entry.IsEye)
             {
                 return string.Format(
                     CultureInfo.InvariantCulture,
-                    "https://{0}/knight.html?scene={1}&theme={2}&accentColor={3}&bgColor={4}&retro={5}&intensity={6}&scale={7}",
+                    "https://{0}/{1}?mode={2}&theme={3}&eyeColor={4}&bgColor={5}&scale={6}&hud={7}",
                     VirtualHostName,
-                    Uri.EscapeDataString(_settings.WallpaperId),
-                    Uri.EscapeDataString(_settings.KnightTheme ?? "crimson"),
+                    entryFile,
+                    Uri.EscapeDataString(_settings.Mode ?? "auto"),
+                    Uri.EscapeDataString(_settings.Theme ?? "crimson"),
+                    Uri.EscapeDataString(_settings.EyeColor ?? ""),
+                    Uri.EscapeDataString(_settings.BgColor ?? "#000000"),
+                    _settings.Scale.ToString("0.###", CultureInfo.InvariantCulture),
+                    _settings.HudVisible ? "1" : "0");
+            }
+
+            if (entry.IsIllustrated)
+            {
+                string sceneId = string.IsNullOrWhiteSpace(entry.Scene) ? entry.Id : entry.Scene;
+                return string.Format(
+                    CultureInfo.InvariantCulture,
+                    "https://{0}/{1}?scene={2}&theme={3}&accentColor={4}&bgColor={5}&retro={6}&intensity={7}&scale={8}",
+                    VirtualHostName,
+                    entryFile,
+                    Uri.EscapeDataString(sceneId),
+                    Uri.EscapeDataString(_settings.KnightTheme ?? entry.DefaultTheme ?? "crimson"),
                     Uri.EscapeDataString(_settings.KnightAccentColor ?? ""),
                     Uri.EscapeDataString(_settings.KnightBgColor ?? "#06040a"),
                     _settings.KnightRetro ? "1" : "0",
@@ -284,22 +332,42 @@ namespace AsciiEyeWallpaper
                     _settings.Scale.ToString("0.###", CultureInfo.InvariantCulture));
             }
 
+            // Generic procedural wallpaper (e.g. spider.html or future procedural scenes in catalog.json).
             return string.Format(
                 CultureInfo.InvariantCulture,
-                "https://{0}/index.html?mode={1}&theme={2}&eyeColor={3}&bgColor={4}&scale={5}&hud={6}",
+                "https://{0}/{1}?theme={2}&accentColor={3}&bgColor={4}&retro={5}&intensity={6}&scale={7}",
                 VirtualHostName,
-                Uri.EscapeDataString(_settings.Mode ?? "auto"),
-                Uri.EscapeDataString(_settings.Theme ?? "crimson"),
-                Uri.EscapeDataString(_settings.EyeColor ?? ""),
-                Uri.EscapeDataString(_settings.BgColor ?? "#000000"),
-                _settings.Scale.ToString("0.###", CultureInfo.InvariantCulture),
-                _settings.HudVisible ? "1" : "0");
+                entryFile,
+                Uri.EscapeDataString(_settings.KnightTheme ?? entry.DefaultTheme ?? "toxic"),
+                Uri.EscapeDataString(_settings.KnightAccentColor ?? ""),
+                Uri.EscapeDataString(_settings.KnightBgColor ?? "#04070a"),
+                _settings.KnightRetro ? "1" : "0",
+                _settings.KnightIntensity.ToString("0.###", CultureInfo.InvariantCulture),
+                _settings.Scale.ToString("0.###", CultureInfo.InvariantCulture));
+        }
+
+        public void EnsureVirtualHostMappingCurrent()
+        {
+            if (_isClosing || IsDisposed || _webView == null || _webView.CoreWebView2 == null)
+                return;
+
+            string currentDir = _webDirProvider();
+            if (!string.Equals(_mappedWebDir, currentDir, StringComparison.OrdinalIgnoreCase))
+            {
+                _mappedWebDir = currentDir;
+                _webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                    VirtualHostName,
+                    currentDir,
+                    CoreWebView2HostResourceAccessKind.Allow);
+            }
         }
 
         public void NavigateToCurrentWallpaper()
         {
             if (_isClosing || IsDisposed || _webView == null || _webView.CoreWebView2 == null)
                 return;
+
+            EnsureVirtualHostMappingCurrent();
 
             _webViewReady = false;
             _apiConfirmed = false;
@@ -338,9 +406,10 @@ namespace AsciiEyeWallpaper
                 core.NavigationCompleted += Core_NavigationCompleted;
                 core.WebMessageReceived += Core_WebMessageReceived;
 
+                _mappedWebDir = _webDirProvider();
                 core.SetVirtualHostNameToFolderMapping(
                     VirtualHostName,
-                    _webDir,
+                    _mappedWebDir,
                     CoreWebView2HostResourceAccessKind.Allow);
 
                 string url = BuildWallpaperUrl();
@@ -400,34 +469,10 @@ namespace AsciiEyeWallpaper
 
             string scaleStr = _settings.Scale.ToString("0.###", CultureInfo.InvariantCulture);
             string pausedStr = effectivePaused ? "true" : "false";
+            WallpaperCatalogEntry entry = ResolveCurrentEntry();
             string js;
 
-            if (WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
-            {
-                string retroStr = _settings.KnightRetro ? "true" : "false";
-                string intensityStr = _settings.KnightIntensity.ToString("0.###", CultureInfo.InvariantCulture);
-                js = string.Format(
-                    CultureInfo.InvariantCulture,
-                    "if(window.AsciiEye){{" +
-                    "if(window.AsciiEye.setScene)window.AsciiEye.setScene('{7}');" +
-                    "if(window.AsciiEye.setTheme)window.AsciiEye.setTheme('{0}');" +
-                    "if('{1}'!==''){{if(window.AsciiEye.setAccentColor)window.AsciiEye.setAccentColor('{1}');else if(window.AsciiEye.setEyeColor)window.AsciiEye.setEyeColor('{1}');}}" +
-                    "if(window.AsciiEye.setBgColor)window.AsciiEye.setBgColor('{2}');" +
-                    "if(window.AsciiEye.setRetro)window.AsciiEye.setRetro({3});" +
-                    "if(window.AsciiEye.setIntensity)window.AsciiEye.setIntensity({4});" +
-                    "if(window.AsciiEye.setScale)window.AsciiEye.setScale({5});" +
-                    "if(window.AsciiEye.setPaused)window.AsciiEye.setPaused({6});" +
-                    "'ok'}}else{{'pending'}}",
-                    EscapeJs(_settings.KnightTheme),
-                    EscapeJs(_settings.KnightAccentColor),
-                    EscapeJs(_settings.KnightBgColor),
-                    retroStr,
-                    intensityStr,
-                    scaleStr,
-                    pausedStr,
-                    EscapeJs(_settings.WallpaperId));
-            }
-            else
+            if (entry.IsEye)
             {
                 string hudStr = _settings.HudVisible ? "true" : "false";
                 js = string.Format(
@@ -448,6 +493,34 @@ namespace AsciiEyeWallpaper
                     scaleStr,
                     hudStr,
                     pausedStr);
+            }
+            else
+            {
+                string retroStr = _settings.KnightRetro ? "true" : "false";
+                string intensityStr = _settings.KnightIntensity.ToString("0.###", CultureInfo.InvariantCulture);
+                string sceneCall = entry.IsIllustrated
+                    ? ("if(window.AsciiEye.setScene)window.AsciiEye.setScene('" + EscapeJs(string.IsNullOrWhiteSpace(entry.Scene) ? entry.Id : entry.Scene) + "');")
+                    : "";
+                js = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "if(window.AsciiEye){{" +
+                    "{7}" +
+                    "if(window.AsciiEye.setTheme)window.AsciiEye.setTheme('{0}');" +
+                    "if('{1}'!==''){{if(window.AsciiEye.setAccentColor)window.AsciiEye.setAccentColor('{1}');else if(window.AsciiEye.setEyeColor)window.AsciiEye.setEyeColor('{1}');}}" +
+                    "if(window.AsciiEye.setBgColor)window.AsciiEye.setBgColor('{2}');" +
+                    "if(window.AsciiEye.setRetro)window.AsciiEye.setRetro({3});" +
+                    "if(window.AsciiEye.setIntensity)window.AsciiEye.setIntensity({4});" +
+                    "if(window.AsciiEye.setScale)window.AsciiEye.setScale({5});" +
+                    "if(window.AsciiEye.setPaused)window.AsciiEye.setPaused({6});" +
+                    "'ok'}}else{{'pending'}}",
+                    EscapeJs(_settings.KnightTheme),
+                    EscapeJs(_settings.KnightAccentColor),
+                    EscapeJs(_settings.KnightBgColor),
+                    retroStr,
+                    intensityStr,
+                    scaleStr,
+                    pausedStr,
+                    sceneCall);
             }
 
             ExecuteScriptSafe(js, result =>

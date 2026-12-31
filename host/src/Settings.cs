@@ -9,6 +9,7 @@ namespace AsciiEyeWallpaper
     internal sealed class WallpaperSettings
     {
         private static readonly Regex HexColorRegex = new Regex("^#[0-9a-fA-F]{6}$", RegexOptions.Compiled);
+        private static readonly Regex WallpaperSlugRegex = new Regex("^[a-z0-9][a-z0-9_-]{0,39}$", RegexOptions.Compiled);
 
         public string WallpaperId { get; set; }
         public string Mode { get; set; }
@@ -26,6 +27,7 @@ namespace AsciiEyeWallpaper
         public bool Paused { get; set; }
         public bool ClickToBlink { get; set; }
         public bool AutoStart { get; set; }
+        public bool AutoUpdateWallpapers { get; set; }
         public string MultiMonitorMode { get; set; }
 
         // Legacy field kept only for backwards-compatible deserialization.
@@ -48,6 +50,7 @@ namespace AsciiEyeWallpaper
             PauseOnFullscreen = true;
             Paused = false;
             ClickToBlink = true;
+            AutoUpdateWallpapers = true;
             MultiMonitorMode = "SmartAll";
         }
 
@@ -55,6 +58,12 @@ namespace AsciiEyeWallpaper
         {
             "knight", "lighthouse", "samurai", "astronaut", "wolf", "street", "campfire"
         };
+
+        public static bool IsValidWallpaperIdSlug(string id)
+        {
+            if (string.IsNullOrWhiteSpace(id)) return false;
+            return WallpaperSlugRegex.IsMatch(id.Trim().ToLowerInvariant());
+        }
 
         public static bool IsSceneWallpaper(string id)
         {
@@ -69,9 +78,10 @@ namespace AsciiEyeWallpaper
 
         public static string NormalizeWallpaperId(string id)
         {
-            if (IsSceneWallpaper(id))
-                return id.Trim().ToLowerInvariant();
-            return "eye";
+            if (string.IsNullOrWhiteSpace(id))
+                return "eye";
+            string s = id.Trim().ToLowerInvariant();
+            return WallpaperSlugRegex.IsMatch(s) ? s : "eye";
         }
 
         public void Normalize()
@@ -98,8 +108,8 @@ namespace AsciiEyeWallpaper
 
             if (double.IsNaN(KnightIntensity) || double.IsInfinity(KnightIntensity) || KnightIntensity <= 0.0)
                 KnightIntensity = 1.0;
-            else if (KnightIntensity < 0.4)
-                KnightIntensity = 0.4;
+            else if (KnightIntensity < 0.2)
+                KnightIntensity = 0.2;
             else if (KnightIntensity > 1.5)
                 KnightIntensity = 1.5;
 
@@ -161,6 +171,9 @@ namespace AsciiEyeWallpaper
                     var loaded = serializer.Deserialize<WallpaperSettings>(json);
                     if (loaded != null)
                     {
+                        // Preserve default AutoUpdateWallpapers=true when upgrading older settings.json that lacks the field.
+                        if (!json.Contains("AutoUpdateWallpapers"))
+                            loaded.AutoUpdateWallpapers = true;
                         loaded.Normalize();
                         return loaded;
                     }
@@ -280,7 +293,7 @@ namespace AsciiEyeWallpaper
                     "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n" +
                     "<Task version=\"1.3\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n" +
                     "  <RegistrationInfo>\r\n" +
-                    "    <Description>Starts ASCII Eye interactive live wallpaper immediately at user logon (AboveNormal priority, zero delay).</Description>\r\n" +
+                    "    <Description>Starts ASCII Wallpaper Hub interactive live wallpaper immediately at user logon (AboveNormal priority, zero delay).</Description>\r\n" +
                     "  </RegistrationInfo>\r\n" +
                     "  <Principals>\r\n" +
                     "    <Principal id=\"Author\">\r\n" +

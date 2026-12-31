@@ -1,4 +1,4 @@
-/* SeaWallPaperHub — Multi-Scene 60-180 FPS Strictly-ASCII WebGL2 Engine
+/* ASCII Wallpaper Hub — Multi-Scene 60-180 FPS Strictly-ASCII WebGL2 Engine
  * Supports 7 bespoke dark atmospheric illustrations (knight, lighthouse, samurai, astronaut, wolf, street, campfire),
  * each with tailored GPU animations, universal hue-preserving color grading, and 100% strict monospace ASCII output.
  * Ultra-fast 4-pass GPU architecture:

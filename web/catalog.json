@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 1,
+  "catalogVersion": 2,
+  "name": "ASCII Wallpaper Hub",
+  "repo": "exxes44/ASCII-Wallpapers-Hub",
+  "branch": "main",
+  "coreFiles": [
+    "knight.html",
+    "knight.css",
+    "knight-engine.js",
+    "menu.html",
+    "menu.css",
+    "menu.js"
+  ],
+  "wallpapers": [
+    {
+      "id": "eye",
+      "kind": "procedural",
+      "entry": "index.html",
+      "thumb": "assets/thumb-eye.png",
+      "defaultTheme": "crimson",
+      "title": "Алый Глаз",
+      "subtitle": "Слежение · Рептилоид · Ярость",
+      "version": 2,
+      "files": [
+        "index.html",
+        "style.css",
+        "eye-engine.js",
+        "assets/thumb-eye.png"
+      ]
+    },
+    {
+      "id": "spider",
+      "kind": "procedural",
+      "entry": "spider.html",
+      "thumb": "assets/thumb-spider.jpg",
+      "defaultTheme": "toxic",
+      "title": "ASCII Паук",
+      "subtitle": "Паутина · IK-лапки · Код",
+      "version": 1,
+      "files": [
+        "spider.html",
+        "spider.css",
+        "spider-engine.js",
+        "assets/thumb-spider.jpg"
+      ]
+    },
+    {
+      "id": "knight",
+      "kind": "illustrated",
+      "entry": "knight.html",
+      "scene": "knight",
+      "thumb": "assets/thumb-knight.jpg",
+      "defaultTheme": "crimson",
+      "title": "Рыцарь и Замок",
+      "subtitle": "Кровавая луна · Туман · Искры",
+      "version": 2,
+      "files": [
+        "assets/dark-knight.jpg",
+        "assets/thumb-knight.jpg"
+      ]
+    },
+    {
+      "id": "lighthouse",
+      "kind": "illustrated",
+      "entry": "knight.html",
+      "scene": "lighthouse",
+      "thumb": "assets/thumb-lighthouse.jpg",
+      "defaultTheme": "frost",
+      "title": "Штормовой Маяк",
+      "subtitle": "Луч маяка · Ливень · Молнии",
+      "version": 1,
+      "files": [
+        "assets/scene-lighthouse.jpg",
+        "assets/thumb-lighthouse.jpg"
+      ]
+    },
+    {
+      "id": "samurai",
+      "kind": "illustrated",
+      "entry": "knight.html",
+      "scene": "samurai",
+      "thumb": "assets/thumb-samurai.jpg",
+      "defaultTheme": "frost",
+      "title": "Неоновый Ронин",
+      "subtitle": "Неоновый дождь · Голограммы · Кибер",
+      "version": 1,
+      "files": [
+        "assets/scene-samurai.jpg",
+        "assets/thumb-samurai.jpg"
+      ]
+    },
+    {
+      "id": "astronaut",
+      "kind": "illustrated",
+      "entry": "knight.html",
+      "scene": "astronaut",
+      "thumb": "assets/thumb-astronaut.jpg",
+      "defaultTheme": "violet",
+      "title": "Горизонт Событий",
+      "subtitle": "Чёрная дыра · Аккреция · Звёзды",
+      "version": 1,
+      "files": [
+        "assets/scene-astronaut.jpg",
+        "assets/thumb-astronaut.jpg"
+      ]
+    },
+    {
+      "id": "wolf",
+      "kind": "illustrated",
+      "entry": "knight.html",
+      "scene": "wolf",
+      "thumb": "assets/thumb-wolf.jpg",
+      "defaultTheme": "toxic",
+      "title": "Северный Волк",
+      "subtitle": "Аврора · Снегопад · Север",
+      "version": 1,
+      "files": [
+        "assets/scene-wolf.jpg",
+        "assets/thumb-wolf.jpg"
+      ]
+    },
+    {
+      "id": "street",
+      "kind": "illustrated",
+      "entry": "knight.html",
+      "scene": "street",
+      "thumb": "assets/thumb-street.jpg",
+      "defaultTheme": "crimson",
+      "title": "Ночной Токио",
+      "subtitle": "Мокрый асфальт · Вывески · Пар",
+      "version": 1,
+      "files": [
+        "assets/scene-street.jpg",
+        "assets/thumb-street.jpg"
+      ]
+    },
+    {
+      "id": "campfire",
+      "kind": "illustrated",
+      "entry": "knight.html",
+      "scene": "campfire",
+      "thumb": "assets/thumb-campfire.jpg",
+      "defaultTheme": "amber",
+      "title": "Ночной Костёр",
+      "subtitle": "Живое пламя · Светлячки · Лес",
+      "version": 1,
+      "files": [
+        "assets/scene-campfire.jpg",
+        "assets/thumb-campfire.jpg"
+      ]
+    }
+  ]
+}

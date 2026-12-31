@@ -20,12 +20,14 @@ namespace AsciiEyeWallpaper
         private readonly Icon _trayIcon;
         private readonly ContextMenuStrip _menu;
 
-        private readonly Dictionary<string, ToolStripMenuItem> _wallpaperItems = new Dictionary<string, ToolStripMenuItem>();
-        private readonly Dictionary<string, ToolStripMenuItem> _monitorItems = new Dictionary<string, ToolStripMenuItem>();
+        private readonly Dictionary<string, ToolStripMenuItem> _wallpaperItems = new Dictionary<string, ToolStripMenuItem>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, ToolStripMenuItem> _monitorItems = new Dictionary<string, ToolStripMenuItem>(StringComparer.OrdinalIgnoreCase);
 
+        private ToolStripMenuItem _wallpaperMenu;
         private ToolStripMenuItem _monitorsMenu;
         private ToolStripMenuItem _pauseItem;
         private ToolStripMenuItem _autorunItem;
+        private ToolStripMenuItem _checkUpdatesItem;
 
         public TrayManager(
             WallpaperController controller,
@@ -63,9 +65,30 @@ namespace AsciiEyeWallpaper
 
             _controller.StateChanged += UpdateMenuStates;
             _controller.MonitorsChanged += RebuildMonitorsSubmenu;
+            _controller.CatalogChanged += RebuildWallpaperSubmenu;
+            _controller.NotificationRequested += ShowBalloonNotification;
             _menu.Opening += (s, e) => RefreshAutorunStateAsync();
+
+            RebuildWallpaperSubmenu();
             RebuildMonitorsSubmenu();
             RefreshAutorunStateAsync();
+        }
+
+        private void ShowBalloonNotification(string title, string body)
+        {
+            try
+            {
+                if (_menu != null && !_menu.IsDisposed && _menu.InvokeRequired)
+                {
+                    _menu.BeginInvoke(new Action(() => ShowBalloonNotification(title, body)));
+                    return;
+                }
+                _notifyIcon.BalloonTipTitle = title ?? "ASCII Wallpaper Hub";
+                _notifyIcon.BalloonTipText = body ?? "";
+                _notifyIcon.BalloonTipIcon = ToolTipIcon.Info;
+                _notifyIcon.ShowBalloonTip(4000);
+            }
+            catch { }
         }
 
         private void RefreshAutorunStateAsync()
@@ -99,17 +122,9 @@ namespace AsciiEyeWallpaper
             menu.Items.Add(openMenuItem);
             menu.Items.Add(new ToolStripSeparator());
 
-            // Быстрый выбор обоев
-            var wallpaperMenu = new ToolStripMenuItem("Обои");
-            AddWallpaperItem(wallpaperMenu, "eye", "ASCII-Глаз");
-            AddWallpaperItem(wallpaperMenu, "knight", "Рыцарь и Замок");
-            AddWallpaperItem(wallpaperMenu, "lighthouse", "Штормовой Маяк");
-            AddWallpaperItem(wallpaperMenu, "samurai", "Неоновый Ронин");
-            AddWallpaperItem(wallpaperMenu, "astronaut", "Горизонт Событий");
-            AddWallpaperItem(wallpaperMenu, "wolf", "Северный Волк");
-            AddWallpaperItem(wallpaperMenu, "street", "Ночной Токио");
-            AddWallpaperItem(wallpaperMenu, "campfire", "Ночной Костёр");
-            menu.Items.Add(wallpaperMenu);
+            // Динамический список обоев из catalog.json
+            _wallpaperMenu = new ToolStripMenuItem("Обои");
+            menu.Items.Add(_wallpaperMenu);
 
             // Мониторы
             _monitorsMenu = new ToolStripMenuItem("Мониторы");
@@ -131,6 +146,10 @@ namespace AsciiEyeWallpaper
             };
             menu.Items.Add(_autorunItem);
 
+            _checkUpdatesItem = new ToolStripMenuItem("Проверить обновления");
+            _checkUpdatesItem.Click += (s, e) => _controller.CheckForUpdatesAsync(isManual: true);
+            menu.Items.Add(_checkUpdatesItem);
+
             menu.Items.Add(new ToolStripSeparator());
 
             var exitItem = new ToolStripMenuItem("Выход");
@@ -138,6 +157,37 @@ namespace AsciiEyeWallpaper
             menu.Items.Add(exitItem);
 
             return menu;
+        }
+
+        private void RebuildWallpaperSubmenu()
+        {
+            if (_menu.InvokeRequired)
+            {
+                try { _menu.BeginInvoke(new Action(RebuildWallpaperSubmenu)); } catch { }
+                return;
+            }
+
+            _wallpaperMenu.DropDownItems.Clear();
+            _wallpaperItems.Clear();
+
+            var cat = _controller.Catalog;
+            if (cat != null && cat.Wallpapers != null && cat.Wallpapers.Count > 0)
+            {
+                for (int i = 0; i < cat.Wallpapers.Count; i++)
+                {
+                    var wp = cat.Wallpapers[i];
+                    string title = string.IsNullOrWhiteSpace(wp.Title) ? wp.Id : wp.Title;
+                    AddWallpaperItem(_wallpaperMenu, wp.Id, title);
+                }
+            }
+            else
+            {
+                AddWallpaperItem(_wallpaperMenu, "eye", "Алый Глаз");
+                AddWallpaperItem(_wallpaperMenu, "spider", "ASCII Паук");
+                AddWallpaperItem(_wallpaperMenu, "knight", "Рыцарь и Замок");
+            }
+
+            UpdateMenuStates();
         }
 
         private void AddWallpaperItem(ToolStripMenuItem parent, string id, string title)
@@ -229,7 +279,7 @@ namespace AsciiEyeWallpaper
             _pauseItem.Text = _settings.Paused ? "Продолжить" : "Пауза";
             _autorunItem.Checked = AutorunManager.GetCachedOrFallback(_settings.AutoStart);
 
-            string wpName = "SeaWallPaperHub";
+            string wpName = "ASCII Wallpaper Hub";
             ToolStripMenuItem activeWpItem;
             if (_wallpaperItems.TryGetValue(_settings.WallpaperId ?? "eye", out activeWpItem))
                 wpName = activeWpItem.Text;
@@ -297,6 +347,8 @@ namespace AsciiEyeWallpaper
             {
                 _controller.StateChanged -= UpdateMenuStates;
                 _controller.MonitorsChanged -= RebuildMonitorsSubmenu;
+                _controller.CatalogChanged -= RebuildWallpaperSubmenu;
+                _controller.NotificationRequested -= ShowBalloonNotification;
             }
             catch { }
 

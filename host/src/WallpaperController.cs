@@ -15,8 +15,9 @@ namespace AsciiEyeWallpaper
     internal sealed class WallpaperController : IDisposable
     {
         private readonly WallpaperSettings _settings;
-        private readonly string _webDir;
+        private readonly string _bundledWebDir;
         private readonly Action<string> _log;
+        private readonly UpdateManager _updateManager;
         private readonly List<WallpaperForm> _forms = new List<WallpaperForm>();
         private readonly Dictionary<int, MonitorGazePhase> _lastLoggedPhase = new Dictionary<int, MonitorGazePhase>();
 
@@ -41,9 +42,14 @@ namespace AsciiEyeWallpaper
 
         public event Action StateChanged;
         public event Action MonitorsChanged;
+        public event Action CatalogChanged;
+        public event Action UpdateStatusChanged;
+        public event Action<string, string> NotificationRequested;
 
         public WallpaperSettings Settings { get { return _settings; } }
-        public string WebDir { get { return _webDir; } }
+        public string WebDir { get { return _updateManager.EffectiveWebDir; } }
+        public WallpaperCatalog Catalog { get { return _updateManager.CurrentCatalog; } }
+        public UpdateStatusInfo UpdateStatus { get { return _updateManager.Status; } }
         public Screen[] OrderedScreens { get { return _orderedScreens; } }
 
         public bool IsAnyAutoPausedByFullscreen
@@ -56,8 +62,34 @@ namespace AsciiEyeWallpaper
         public WallpaperController(WallpaperSettings settings, string webDir, Action<string> log)
         {
             _settings = settings;
-            _webDir = webDir;
+            _bundledWebDir = webDir;
             _log = log ?? delegate { };
+
+            _updateManager = new UpdateManager(_settings, _bundledWebDir, _log);
+            _updateManager.StatusChanged += () =>
+            {
+                var h = UpdateStatusChanged;
+                if (h != null) h();
+            };
+            _updateManager.CatalogUpdated += (newCount, coreUpdated) =>
+            {
+                InvokeOrRun(() =>
+                {
+                    var h = CatalogChanged;
+                    if (h != null) h();
+                    RaiseStateChanged();
+                    if (coreUpdated)
+                    {
+                        foreach (var f in _forms)
+                            f.NavigateToCurrentWallpaper();
+                    }
+                });
+            };
+            _updateManager.NotificationRequested += (title, body) =>
+            {
+                var h = NotificationRequested;
+                if (h != null) h(title, body);
+            };
 
             _gazeTimer = new Timer { Interval = 16 }; // ~60 Hz
             _gazeTimer.Tick += GazeTimer_Tick;
@@ -112,8 +144,6 @@ namespace AsciiEyeWallpaper
 
         public void Start()
         {
-            // Temporarily elevate startup priority while WebView2 warms up during Windows logon,
-            // then drop cleanly back to Normal once live frames are painting.
             try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.AboveNormal; } catch { }
             _bootPriorityResetTimer.Start();
 
@@ -124,6 +154,56 @@ namespace AsciiEyeWallpaper
             _lastTickMs = _frameClock.ElapsedMilliseconds;
             _gazeTimer.Start();
             _fullscreenTimer.Start();
+
+            _updateManager.StartBackgroundAutoCheck();
+        }
+
+        public void CheckForUpdatesAsync(bool isManual)
+        {
+            _updateManager.CheckForUpdatesAsync(isManual);
+        }
+
+        public void OpenLatestReleaseUrl()
+        {
+            _updateManager.OpenLatestReleaseUrl();
+        }
+
+        public void SetAutoUpdateWallpapers(bool enabled, string settingsPath)
+        {
+            _settings.AutoUpdateWallpapers = enabled;
+            if (!string.IsNullOrEmpty(settingsPath))
+                _settings.Save(settingsPath);
+            RaiseStateChanged();
+        }
+
+        public WallpaperCatalogEntry LookupCatalogEntry(string id)
+        {
+            var cat = _updateManager.CurrentCatalog;
+            if (cat != null)
+            {
+                var found = cat.FindById(id);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private bool IsEyeWallpaper(string id)
+        {
+            var entry = LookupCatalogEntry(id);
+            if (entry != null) return entry.IsEye;
+            return string.Equals(id, "eye", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool CanHotSwapScenes(string prevId, string nextId)
+        {
+            var prev = LookupCatalogEntry(prevId);
+            var next = LookupCatalogEntry(nextId);
+            if (prev != null && next != null)
+            {
+                return prev.IsIllustrated && next.IsIllustrated &&
+                       string.Equals(prev.Entry, next.Entry, StringComparison.OrdinalIgnoreCase);
+            }
+            return WallpaperSettings.IsSceneWallpaper(prevId) && WallpaperSettings.IsSceneWallpaper(nextId);
         }
 
         private void RestoreNormalProcessPriority()
@@ -206,7 +286,8 @@ namespace AsciiEyeWallpaper
                     idx,
                     screen,
                     _settings,
-                    _webDir,
+                    () => WebDir,
+                    LookupCatalogEntry,
                     GetSharedEnvironmentAsync,
                     _log);
 
@@ -237,7 +318,6 @@ namespace AsciiEyeWallpaper
                 }
             }
 
-            // Default for SmartAll and SyncedAll: one embedded wallpaper window per monitor!
             for (int i = 0; i < ordered.Length; i++)
             {
                 result.Add(new KeyValuePair<int, Screen>(i, ordered[i]));
@@ -287,7 +367,7 @@ namespace AsciiEyeWallpaper
             _lastCursorPos = cursorPt;
             _hasLastCursor = true;
 
-            // Optional desktop click-to-blink (or lightning surge on knight) on the clicked monitor.
+            // Optional desktop click-to-blink / web shockwave on the clicked monitor.
             bool leftDown = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) != 0;
             if (_settings.ClickToBlink && leftDown && !_lastLeftDown)
             {
@@ -301,7 +381,6 @@ namespace AsciiEyeWallpaper
             }
             _lastLeftDown = leftDown;
 
-            // Determine active screen & normalized cursor position on that active screen.
             Screen activeScreen = _orderedScreens.FirstOrDefault(s => s.Bounds.Contains(cursorPt));
             if (activeScreen == null && _orderedScreens.Length > 0)
                 activeScreen = _orderedScreens[0];
@@ -316,7 +395,7 @@ namespace AsciiEyeWallpaper
             }
 
             bool syncedSoftMode = string.Equals(_settings.MultiMonitorMode, "SyncedAll", StringComparison.OrdinalIgnoreCase);
-            bool isEyeMode = !WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId);
+            bool isEyeMode = IsEyeWallpaper(_settings.WallpaperId);
 
             foreach (var form in _forms)
             {
@@ -358,7 +437,6 @@ namespace AsciiEyeWallpaper
             if (_disposed || _forms.Count == 0)
                 return;
 
-            // Every ~3s verify wallpaper parent/Z-order integrity (recovers silently if Explorer reorders Progman children).
             _healthTickCounter++;
             if (_healthTickCounter >= 6)
             {
@@ -404,7 +482,6 @@ namespace AsciiEyeWallpaper
                 return null;
             }
 
-            // Ignore tool/transparent/overlay windows (e.g., custom taskbars, widgets, overlays).
             long fgEx = NativeMethods.GetWindowLongPtr(fg, NativeMethods.GWL_EXSTYLE);
             if ((fgEx & (long)(NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_TRANSPARENT)) != 0)
                 return null;
@@ -475,16 +552,26 @@ namespace AsciiEyeWallpaper
             if (string.Equals(_settings.WallpaperId, normalized, StringComparison.OrdinalIgnoreCase))
                 return;
 
-            bool prevIsScene = WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId);
-            bool nextIsScene = WallpaperSettings.IsSceneWallpaper(normalized);
+            string prevId = _settings.WallpaperId;
+            bool hotSwap = CanHotSwapScenes(prevId, normalized);
             _settings.WallpaperId = normalized;
-            _log("WallpaperId changed -> " + normalized);
 
-            if (prevIsScene && nextIsScene)
+            // When switching from tray quick menu to a scene with a default theme (e.g. spider -> toxic), apply it if no custom accent is active.
+            var nextEntry = LookupCatalogEntry(normalized);
+            if (nextEntry != null && !nextEntry.IsEye && string.IsNullOrEmpty(_settings.KnightAccentColor) && !string.IsNullOrWhiteSpace(nextEntry.DefaultTheme))
             {
+                _settings.KnightTheme = nextEntry.DefaultTheme;
+                _settings.Normalize();
+            }
+
+            _log("WallpaperId changed -> " + normalized + " (hotSwap=" + hotSwap + ")");
+
+            if (hotSwap)
+            {
+                string sceneId = (nextEntry != null && !string.IsNullOrWhiteSpace(nextEntry.Scene)) ? nextEntry.Scene : normalized;
                 foreach (var f in _forms)
                 {
-                    f.PushScene(normalized);
+                    f.PushScene(sceneId);
                     f.ApplyAllSettingsToWeb();
                 }
             }
@@ -500,7 +587,7 @@ namespace AsciiEyeWallpaper
         {
             _settings.Mode = mode;
             _settings.Normalize();
-            if (_settings.WallpaperId == "eye")
+            if (IsEyeWallpaper(_settings.WallpaperId))
             {
                 foreach (var f in _forms) f.PushMode(_settings.Mode);
             }
@@ -512,7 +599,7 @@ namespace AsciiEyeWallpaper
             _settings.Theme = theme;
             _settings.EyeColor = "";
             _settings.Normalize();
-            if (_settings.WallpaperId == "eye")
+            if (IsEyeWallpaper(_settings.WallpaperId))
             {
                 foreach (var f in _forms)
                 {
@@ -526,7 +613,7 @@ namespace AsciiEyeWallpaper
         public void SetEyeColor(string hex)
         {
             _settings.EyeColor = WallpaperSettings.NormalizeHexColor(hex, "", allowEmpty: true);
-            if (_settings.WallpaperId == "eye")
+            if (IsEyeWallpaper(_settings.WallpaperId))
             {
                 foreach (var f in _forms) f.PushEyeColor(_settings.EyeColor);
             }
@@ -536,7 +623,7 @@ namespace AsciiEyeWallpaper
         public void SetBgColor(string hex)
         {
             _settings.BgColor = WallpaperSettings.NormalizeHexColor(hex, "#000000", allowEmpty: false);
-            if (_settings.WallpaperId == "eye")
+            if (IsEyeWallpaper(_settings.WallpaperId))
             {
                 foreach (var f in _forms) f.PushBgColor(_settings.BgColor);
             }
@@ -548,7 +635,7 @@ namespace AsciiEyeWallpaper
             _settings.KnightTheme = theme;
             _settings.KnightAccentColor = "";
             _settings.Normalize();
-            if (WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
+            if (!IsEyeWallpaper(_settings.WallpaperId))
             {
                 foreach (var f in _forms)
                 {
@@ -562,7 +649,7 @@ namespace AsciiEyeWallpaper
         public void SetKnightAccentColor(string hex)
         {
             _settings.KnightAccentColor = WallpaperSettings.NormalizeHexColor(hex, "", allowEmpty: true);
-            if (WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
+            if (!IsEyeWallpaper(_settings.WallpaperId))
             {
                 foreach (var f in _forms) f.PushAccentColor(_settings.KnightAccentColor);
             }
@@ -572,7 +659,7 @@ namespace AsciiEyeWallpaper
         public void SetKnightBgColor(string hex)
         {
             _settings.KnightBgColor = WallpaperSettings.NormalizeHexColor(hex, "#06040a", allowEmpty: false);
-            if (WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
+            if (!IsEyeWallpaper(_settings.WallpaperId))
             {
                 foreach (var f in _forms) f.PushBgColor(_settings.KnightBgColor);
             }
@@ -582,7 +669,7 @@ namespace AsciiEyeWallpaper
         public void SetKnightRetro(bool retro)
         {
             _settings.KnightRetro = retro;
-            if (WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
+            if (!IsEyeWallpaper(_settings.WallpaperId))
             {
                 foreach (var f in _forms) f.PushRetro(retro);
             }
@@ -593,7 +680,7 @@ namespace AsciiEyeWallpaper
         {
             _settings.KnightIntensity = intensity;
             _settings.Normalize();
-            if (WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
+            if (!IsEyeWallpaper(_settings.WallpaperId))
             {
                 foreach (var f in _forms) f.PushIntensity(_settings.KnightIntensity);
             }
@@ -611,7 +698,7 @@ namespace AsciiEyeWallpaper
         public void SetHudVisible(bool visible)
         {
             _settings.HudVisible = visible;
-            if (_settings.WallpaperId == "eye")
+            if (IsEyeWallpaper(_settings.WallpaperId))
             {
                 foreach (var f in _forms) f.PushHudVisible(visible);
             }
@@ -652,7 +739,6 @@ namespace AsciiEyeWallpaper
 
             if (prevWasAll && nextIsAll && _forms.Count == _orderedScreens.Length)
             {
-                // Switching between SmartAll and SyncedAll needs zero window teardown!
                 _log("Switched multi-monitor gaze mode: " + prev + " -> " + _settings.MultiMonitorMode);
                 RaiseStateChanged();
                 return;
@@ -679,21 +765,22 @@ namespace AsciiEyeWallpaper
                 string nextId = WallpaperSettings.NormalizeWallpaperId(val.ToString());
                 if (!string.Equals(_settings.WallpaperId, nextId, StringComparison.OrdinalIgnoreCase))
                 {
-                    bool prevIsScene = WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId);
-                    bool nextIsScene = WallpaperSettings.IsSceneWallpaper(nextId);
+                    string prevId = _settings.WallpaperId;
                     _settings.WallpaperId = nextId;
-                    if (prevIsScene && nextIsScene)
+                    if (CanHotSwapScenes(prevId, nextId))
                         sceneHotSwap = true;
                     else
                         wallpaperSwitched = true;
                 }
             }
 
+            bool isEye = IsEyeWallpaper(_settings.WallpaperId);
+
             if (ci.TryGetValue("Mode", out val) && val != null)
             {
                 _settings.Mode = val.ToString();
                 _settings.Normalize();
-                if (!wallpaperSwitched && _settings.WallpaperId == "eye")
+                if (!wallpaperSwitched && isEye)
                     foreach (var f in _forms) f.PushMode(_settings.Mode);
             }
 
@@ -703,7 +790,7 @@ namespace AsciiEyeWallpaper
                 if (!ci.ContainsKey("EyeColor"))
                     _settings.EyeColor = "";
                 _settings.Normalize();
-                if (!wallpaperSwitched && _settings.WallpaperId == "eye")
+                if (!wallpaperSwitched && isEye)
                 {
                     foreach (var f in _forms)
                     {
@@ -717,7 +804,7 @@ namespace AsciiEyeWallpaper
             if (ci.TryGetValue("EyeColor", out val))
             {
                 _settings.EyeColor = WallpaperSettings.NormalizeHexColor(val == null ? "" : val.ToString(), "", allowEmpty: true);
-                if (!wallpaperSwitched && _settings.WallpaperId == "eye")
+                if (!wallpaperSwitched && isEye)
                 {
                     foreach (var f in _forms)
                     {
@@ -737,7 +824,7 @@ namespace AsciiEyeWallpaper
             if (ci.TryGetValue("BgColor", out val) && val != null)
             {
                 _settings.BgColor = WallpaperSettings.NormalizeHexColor(val.ToString(), "#000000", allowEmpty: false);
-                if (!wallpaperSwitched && _settings.WallpaperId == "eye")
+                if (!wallpaperSwitched && isEye)
                     foreach (var f in _forms) f.PushBgColor(_settings.BgColor);
             }
 
@@ -747,7 +834,7 @@ namespace AsciiEyeWallpaper
                 if (!ci.ContainsKey("KnightAccentColor"))
                     _settings.KnightAccentColor = "";
                 _settings.Normalize();
-                if (!wallpaperSwitched && WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
+                if (!wallpaperSwitched && !isEye)
                 {
                     foreach (var f in _forms)
                     {
@@ -761,7 +848,7 @@ namespace AsciiEyeWallpaper
             if (ci.TryGetValue("KnightAccentColor", out val))
             {
                 _settings.KnightAccentColor = WallpaperSettings.NormalizeHexColor(val == null ? "" : val.ToString(), "", allowEmpty: true);
-                if (!wallpaperSwitched && WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
+                if (!wallpaperSwitched && !isEye)
                 {
                     foreach (var f in _forms)
                     {
@@ -781,7 +868,7 @@ namespace AsciiEyeWallpaper
             if (ci.TryGetValue("KnightBgColor", out val) && val != null)
             {
                 _settings.KnightBgColor = WallpaperSettings.NormalizeHexColor(val.ToString(), "#06040a", allowEmpty: false);
-                if (!wallpaperSwitched && WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
+                if (!wallpaperSwitched && !isEye)
                     foreach (var f in _forms) f.PushBgColor(_settings.KnightBgColor);
             }
 
@@ -789,7 +876,7 @@ namespace AsciiEyeWallpaper
             {
                 bool retro = ToBool(val, _settings.KnightRetro);
                 _settings.KnightRetro = retro;
-                if (!wallpaperSwitched && WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
+                if (!wallpaperSwitched && !isEye)
                     foreach (var f in _forms) f.PushRetro(retro);
             }
 
@@ -797,7 +884,7 @@ namespace AsciiEyeWallpaper
             {
                 _settings.KnightIntensity = ToDouble(val, _settings.KnightIntensity);
                 _settings.Normalize();
-                if (!wallpaperSwitched && WallpaperSettings.IsSceneWallpaper(_settings.WallpaperId))
+                if (!wallpaperSwitched && !isEye)
                     foreach (var f in _forms) f.PushIntensity(_settings.KnightIntensity);
             }
 
@@ -813,7 +900,7 @@ namespace AsciiEyeWallpaper
             {
                 bool hud = ToBool(val, _settings.HudVisible);
                 _settings.HudVisible = hud;
-                if (!wallpaperSwitched && _settings.WallpaperId == "eye")
+                if (!wallpaperSwitched && isEye)
                     foreach (var f in _forms) f.PushHudVisible(hud);
             }
 
@@ -843,6 +930,11 @@ namespace AsciiEyeWallpaper
                 AutorunManager.SetEnabled(autoStart, exePath);
             }
 
+            if ((ci.TryGetValue("AutoUpdateWallpapers", out val) || ci.TryGetValue("autoUpdate", out val)) && val != null)
+            {
+                _settings.AutoUpdateWallpapers = ToBool(val, _settings.AutoUpdateWallpapers);
+            }
+
             if (ci.TryGetValue("MultiMonitorMode", out val) && val != null)
             {
                 string prev = _settings.MultiMonitorMode;
@@ -866,9 +958,11 @@ namespace AsciiEyeWallpaper
 
             if (sceneHotSwap)
             {
-                _log("Hot-swapping ASCII scene live -> " + _settings.WallpaperId);
+                var entry = LookupCatalogEntry(_settings.WallpaperId);
+                string sceneId = (entry != null && !string.IsNullOrWhiteSpace(entry.Scene)) ? entry.Scene : _settings.WallpaperId;
+                _log("Hot-swapping ASCII scene live -> " + sceneId);
                 foreach (var f in _forms)
-                    f.PushScene(_settings.WallpaperId);
+                    f.PushScene(sceneId);
             }
             else if (wallpaperSwitched)
             {
@@ -932,6 +1026,14 @@ namespace AsciiEyeWallpaper
             return false;
         }
 
+        private void InvokeOrRun(Action action)
+        {
+            if (!InvokeIfRequired(action))
+            {
+                try { action(); } catch { }
+            }
+        }
+
         private void CloseAllForms(bool refreshDesktop)
         {
             foreach (var f in _forms)
@@ -961,6 +1063,7 @@ namespace AsciiEyeWallpaper
 
             _log("Shutting down wallpaper host cleanly (" + _forms.Count + " window(s))...");
             try { SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged; } catch { }
+            try { _updateManager.Dispose(); } catch { }
             try { _gazeTimer.Stop(); _gazeTimer.Dispose(); } catch { }
             try { _fullscreenTimer.Stop(); _fullscreenTimer.Dispose(); } catch { }
             try { _displayChangeDebounce.Stop(); _displayChangeDebounce.Dispose(); } catch { }

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>SeaWallPaperHub</title>
+  <title>ASCII Wallpaper Hub</title>
   <link rel="stylesheet" href="menu.css" />
 </head>
 <body>
@@ -18,7 +18,7 @@
             <circle cx="9" cy="9.2" r="1.1" fill="currentColor"/>
           </svg>
         </span>
-        <h1 class="titlebar__name" data-drag="true">SeaWallPaperHub</h1>
+        <h1 class="titlebar__name" data-drag="true">ASCII Wallpaper Hub</h1>
         <span class="titlebar__sep" aria-hidden="true" data-drag="true"></span>
         <span class="titlebar__status" id="status-badge" data-drag="true">
           <span class="status-dot"></span>
@@ -36,10 +36,10 @@
     <!-- Main Content -->
     <main class="menu-body" id="menu-body">
 
-      <!-- 2. Wallpaper Gallery (8 strictly-ASCII scenes) -->
+      <!-- 2. Dynamic Wallpaper Gallery (strictly-ASCII catalog) -->
       <section class="group group--wallpapers" aria-label="Выбор обоев">
         <div class="wallpaper-grid" id="wallpaper-grid">
-          <!-- Populated dynamically by menu.js -->
+          <!-- Populated dynamically from catalog by menu.js -->
         </div>
       </section>
 
@@ -94,10 +94,10 @@
       <div class="divider" role="separator"></div>
 
       <!-- 4A. Scene Parameters: ASCII Eye -->
-      <section class="group scene-panel" id="panel-eye" aria-label="Настройки ASCII-Глаза">
+      <section class="group scene-panel" id="panel-eye" aria-label="Настройки Алого Глаза">
         <div class="group__head">
           <h2 class="group__title">Сцена</h2>
-          <span class="group__meta">ASCII-Глаз</span>
+          <span class="group__meta" id="eye-panel-name">Алый Глаз</span>
         </div>
 
         <div class="segmented" id="eye-mode-group" role="radiogroup" aria-label="Режим зрачка">
@@ -134,7 +134,47 @@
         </div>
       </section>
 
-      <!-- 4B. Scene Parameters: Illustrated ASCII Scenes -->
+      <!-- 4B. Scene Parameters: ASCII Spider -->
+      <section class="group scene-panel is-hidden" id="panel-spider" aria-label="Настройки ASCII Паука">
+        <div class="group__head">
+          <h2 class="group__title">Сцена</h2>
+          <span class="group__meta" id="spider-panel-name">ASCII Паук</span>
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-row__head">
+            <span class="slider-row__label">Размер паука</span>
+            <span class="slider-row__value" id="spider-scale-val">100%</span>
+          </div>
+          <input class="clean-slider" id="spider-scale" type="range" min="75" max="125" step="1" value="100" />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-row__head">
+            <span class="slider-row__label">Свечение паутины</span>
+            <span class="slider-row__value" id="spider-intensity-val">100%</span>
+          </div>
+          <input class="clean-slider" id="spider-intensity" type="range" min="20" max="100" step="5" value="100" />
+        </div>
+
+        <div class="setting-list">
+          <label class="setting-row">
+            <span class="setting-row__label">Терминальный CRT</span>
+            <input class="switch-input" id="toggle-spider-retro" type="checkbox" />
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+          </label>
+        </div>
+
+        <button class="action-btn action-btn--accent action-btn--full" id="act-spider-pulse" type="button">
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none">
+            <circle cx="8" cy="8" r="2.1" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M8 1.8v2.2M8 12v2.2M1.8 8H4M12 8h2.2M3.6 3.6l1.6 1.6M10.8 10.8l1.6 1.6M12.4 3.6l-1.6 1.6M5.2 10.8l-1.6 1.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+          </svg>
+          <span>Импульс паутины</span>
+        </button>
+      </section>
+
+      <!-- 4C. Scene Parameters: Illustrated ASCII Scenes -->
       <section class="group scene-panel is-hidden" id="panel-knight" aria-label="Настройки ASCII-сцены">
         <div class="group__head">
           <h2 class="group__title">Сцена</h2>
@@ -175,7 +215,7 @@
 
       <div class="divider" role="separator"></div>
 
-      <!-- 5. System & Monitors -->
+      <!-- 5. System, Monitors & Auto-Update -->
       <section class="group" aria-label="Система и мониторы">
         <div class="select-row">
           <label class="setting-row__label" for="select-monitor">Мониторы</label>
@@ -203,6 +243,20 @@
             <input class="switch-input" id="toggle-autostart" type="checkbox" />
             <span class="switch-track"><span class="switch-thumb"></span></span>
           </label>
+        </div>
+
+        <div class="update-strip" id="update-strip">
+          <label class="update-strip__toggle" title="Автоматически загружать новые ASCII-обои из GitHub">
+            <input class="switch-input" id="toggle-autoupdate" type="checkbox" checked />
+            <span class="switch-track switch-track--sm"><span class="switch-thumb"></span></span>
+            <span class="update-strip__label">Автообновление обоев</span>
+          </label>
+
+          <div class="update-strip__actions">
+            <button class="update-link is-hidden" id="btn-open-release" type="button" title="Открыть страницу релиза"></button>
+            <span class="update-status" id="update-status-text">Актуально</span>
+            <button class="check-btn" id="btn-check-updates" type="button" title="Проверить обновления каталога и приложения">Проверить</button>
+          </div>
         </div>
       </section>
     </main>

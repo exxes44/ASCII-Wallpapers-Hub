@@ -24,6 +24,7 @@ namespace AsciiEyeWallpaper
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
 
         private WebView2 _webView;
+        private string _mappedWebDir;
         private bool _webViewInitStarted;
         private bool _webViewReady;
         private bool _allowClose;
@@ -52,7 +53,7 @@ namespace AsciiEyeWallpaper
             StartPosition = FormStartPosition.Manual;
             KeyPreview = true;
             BackColor = Color.FromArgb(9, 11, 16);
-            Text = "SeaWallPaperHub — Меню";
+            Text = "ASCII Wallpaper Hub — Меню";
             Size = ComputeScaledSize();
 
             _webView = new WebView2
@@ -64,6 +65,8 @@ namespace AsciiEyeWallpaper
 
             _controller.StateChanged += OnHostStateChanged;
             _controller.MonitorsChanged += OnHostStateChanged;
+            _controller.CatalogChanged += OnCatalogChanged;
+            _controller.UpdateStatusChanged += OnHostStateChanged;
         }
 
         protected override CreateParams CreateParams
@@ -93,7 +96,6 @@ namespace AsciiEyeWallpaper
                 int round = NativeMethods.DWMWCP_ROUND;
                 NativeMethods.DwmSetWindowAttribute(Handle, NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
 
-                // Subtle smoked dark glass rim (0x00BBGGRR -> #27222b)
                 int borderColor = 0x002B2227;
                 NativeMethods.DwmSetWindowAttribute(Handle, NativeMethods.DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
             }
@@ -129,7 +131,6 @@ namespace AsciiEyeWallpaper
             int x = wa.Right - Width - margin;
             int y = wa.Bottom - Height - margin;
 
-            // Clamp safely inside working area so nothing clips even on smaller screens.
             if (x < wa.Left + margin)
                 x = wa.Left + Math.Max(0, (wa.Width - Width) / 2);
             if (y < wa.Top + margin)
@@ -241,9 +242,10 @@ namespace AsciiEyeWallpaper
                 core.NavigationCompleted += Core_NavigationCompleted;
                 core.WebMessageReceived += Core_WebMessageReceived;
 
+                _mappedWebDir = _controller.WebDir;
                 core.SetVirtualHostNameToFolderMapping(
                     VirtualHostName,
-                    _controller.WebDir,
+                    _mappedWebDir,
                     CoreWebView2HostResourceAccessKind.Allow);
 
                 string url = "https://" + VirtualHostName + "/menu.html";
@@ -299,6 +301,49 @@ namespace AsciiEyeWallpaper
                     return;
                 }
 
+                if (type == "checkupdates")
+                {
+                    _controller.CheckForUpdatesAsync(isManual: true);
+                    return;
+                }
+
+                if (type == "setautoupdate")
+                {
+                    object valObj;
+                    if (msg.TryGetValue("value", out valObj) && valObj != null)
+                    {
+                        bool enabled;
+                        if (valObj is bool) enabled = (bool)valObj;
+                        else bool.TryParse(valObj.ToString(), out enabled);
+                        _controller.SetAutoUpdateWallpapers(enabled, _settingsPath);
+                    }
+                    return;
+                }
+
+                if (type == "openreleaseurl")
+                {
+                    _controller.OpenLatestReleaseUrl();
+                    return;
+                }
+
+                if (type == "triggerglitch")
+                {
+                    _controller.TriggerGlitchAll();
+                    return;
+                }
+
+                if (type == "triggerblink")
+                {
+                    _controller.TriggerBlinkAll();
+                    return;
+                }
+
+                if (type == "triggerrage")
+                {
+                    _controller.TriggerRageAll();
+                    return;
+                }
+
                 if (type == "update")
                 {
                     object patchObj;
@@ -345,6 +390,12 @@ namespace AsciiEyeWallpaper
                         case "rage":
                             _controller.TriggerRageAll();
                             break;
+                        case "checkupdates":
+                            _controller.CheckForUpdatesAsync(isManual: true);
+                            break;
+                        case "openreleaseurl":
+                            _controller.OpenLatestReleaseUrl();
+                            break;
                         case "exit":
                             _onExit();
                             break;
@@ -368,6 +419,33 @@ namespace AsciiEyeWallpaper
             catch { }
         }
 
+        private void OnCatalogChanged()
+        {
+            if (IsDisposed || _allowClose || !_webViewReady)
+                return;
+
+            if (InvokeRequired)
+            {
+                try { BeginInvoke(new Action(OnCatalogChanged)); } catch { }
+                return;
+            }
+
+            if (_webView != null && _webView.CoreWebView2 != null)
+            {
+                string currentDir = _controller.WebDir;
+                if (!string.Equals(_mappedWebDir, currentDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    _mappedWebDir = currentDir;
+                    _webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                        VirtualHostName,
+                        currentDir,
+                        CoreWebView2HostResourceAccessKind.Allow);
+                }
+            }
+
+            PushCatalogAndStateToWeb();
+        }
+
         private void OnHostStateChanged()
         {
             if (IsDisposed || _allowClose || _applyingFromMenu || !Visible || !_webViewReady)
@@ -378,6 +456,22 @@ namespace AsciiEyeWallpaper
                 try { BeginInvoke(new Action(PushStateToWeb)); } catch { }
                 return;
             }
+            PushStateToWeb();
+        }
+
+        private async void PushCatalogAndStateToWeb()
+        {
+            if (IsDisposed || _allowClose || !_webViewReady || _webView == null || _webView.CoreWebView2 == null)
+                return;
+
+            try
+            {
+                var catalogList = _controller.Catalog != null ? _controller.Catalog.ToMenuList() : new List<Dictionary<string, object>>();
+                string catJson = _json.Serialize(catalogList);
+                await _webView.CoreWebView2.ExecuteScriptAsync("if(window.MenuApp&&window.MenuApp.setCatalog)window.MenuApp.setCatalog(" + catJson + ");");
+            }
+            catch { }
+
             PushStateToWeb();
         }
 
@@ -412,6 +506,8 @@ namespace AsciiEyeWallpaper
                 }
 
                 bool autoStart = AutorunManager.GetCachedOrFallback(_settings.AutoStart);
+                var catalogList = _controller.Catalog != null ? _controller.Catalog.ToMenuList() : new List<Dictionary<string, object>>();
+                var updateStatus = _controller.UpdateStatus != null ? _controller.UpdateStatus.ToDictionary() : new Dictionary<string, object>();
 
                 var state = new Dictionary<string, object>
                 {
@@ -431,10 +527,15 @@ namespace AsciiEyeWallpaper
                     { "PauseOnFullscreen", _settings.PauseOnFullscreen },
                     { "Paused", _settings.Paused },
                     { "AutoStart", autoStart },
+                    { "AutoUpdateWallpapers", _settings.AutoUpdateWallpapers },
+                    { "autoUpdate", _settings.AutoUpdateWallpapers },
+                    { "updateStatus", updateStatus },
+                    { "catalog", catalogList },
                     { "MultiMonitorMode", _settings.MultiMonitorMode },
                     { "monitors", monitors },
                     { "activeWindowCount", _controller.ActiveWindowCount },
-                    { "isAutoPausedByFullscreen", _controller.IsAnyAutoPausedByFullscreen }
+                    { "isAutoPausedByFullscreen", _controller.IsAnyAutoPausedByFullscreen },
+                    { "appVersion", UpdateManager.AppVersion }
                 };
 
                 string payload = _json.Serialize(state);
@@ -475,6 +576,8 @@ namespace AsciiEyeWallpaper
             {
                 _controller.StateChanged -= OnHostStateChanged;
                 _controller.MonitorsChanged -= OnHostStateChanged;
+                _controller.CatalogChanged -= OnCatalogChanged;
+                _controller.UpdateStatusChanged -= OnHostStateChanged;
             }
             catch { }
 

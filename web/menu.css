@@ -1,4 +1,4 @@
-/* ASCII Wallpapers — Restrained Obsidian Tray Utility */
+/* ASCII Wallpaper Hub — Restrained Obsidian Tray Utility */
 :root {
   --bg: #0c0d10;
   --surface: #121419;
@@ -15,7 +15,7 @@
   --status-ok: #34d399;
   --status-pause: #f59e0b;
   --danger-text: #f08a96;
-  --radius-card: 10px;
+  --radius-card: 9px;
   --radius-ctrl: 7px;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -38,8 +38,8 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: 12.5px;
-  line-height: 1.35;
+  font-size: 12px;
+  line-height: 1.32;
   -webkit-font-smoothing: antialiased;
   user-select: none;
   -webkit-user-select: none;
@@ -75,9 +75,9 @@ input[type="range"]:focus-visible {
 
 /* 1. Titlebar */
 .titlebar {
-  height: 40px;
+  height: 38px;
   flex-shrink: 0;
-  padding: 0 12px 0 16px;
+  padding: 0 11px 0 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -105,7 +105,7 @@ input[type="range"]:focus-visible {
 }
 
 .titlebar__name {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   letter-spacing: -0.015em;
   color: var(--text);
@@ -114,9 +114,9 @@ input[type="range"]:focus-visible {
 
 .titlebar__sep {
   width: 1px;
-  height: 12px;
+  height: 11px;
   background: var(--line-strong);
-  margin: 0 2px;
+  margin: 0 1px;
 }
 
 .titlebar__status {
@@ -125,6 +125,7 @@ input[type="range"]:focus-visible {
   gap: 5px;
   font-size: 11px;
   color: var(--text-2);
+  white-space: nowrap;
 }
 
 .status-dot {
@@ -160,15 +161,15 @@ input[type="range"]:focus-visible {
   transform: scale(0.94);
 }
 
-/* Main Content */
+/* Main Content — calibrated so eye, spider, and knight all fit 410x672 with zero outer scroll */
 .menu-body {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 11px 15px;
+  padding: 9px 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .menu-body::-webkit-scrollbar {
@@ -193,7 +194,7 @@ input[type="range"]:focus-visible {
 .group {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -205,7 +206,7 @@ input[type="range"]:focus-visible {
 }
 
 .group__title {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--text);
   letter-spacing: -0.01em;
@@ -216,13 +217,13 @@ input[type="range"]:focus-visible {
   color: var(--text-2);
 }
 
-/* 2. Wallpaper Picker (scrollable 2-col strip for 8 scenes: 4 crisp cards visible, scrolls to 4 more) */
+/* 2. Dynamic Wallpaper Gallery (2-col scrollable strip for 9+ strictly-ASCII scenes) */
 .wallpaper-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-auto-rows: 68px;
-  gap: 7px;
-  max-height: 143px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 64px;
+  gap: 6px;
+  max-height: 134px;
   overflow-y: auto;
   overflow-x: hidden;
   padding-right: 3px;
@@ -248,6 +249,7 @@ input[type="range"]:focus-visible {
 .wp-card {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   padding: 0;
   border-radius: var(--radius-card);
   border: 1px solid var(--line);
@@ -274,7 +276,7 @@ input[type="range"]:focus-visible {
   position: relative;
   width: 100%;
   flex: 1;
-  min-height: 42px;
+  min-height: 40px;
   overflow: hidden;
   background: #000;
 }
@@ -315,9 +317,10 @@ input[type="range"]:focus-visible {
 }
 
 .wp-card__check {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   border-radius: 50%;
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   background: var(--accent);
@@ -336,12 +339,12 @@ input[type="range"]:focus-visible {
 .preset-row {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
-  gap: 7px;
+  gap: 6px;
 }
 
 .preset-swatch {
   position: relative;
-  height: 28px;
+  height: 26px;
   border-radius: var(--radius-ctrl);
   border: 1px solid rgba(255, 255, 255, 0.08);
   background: var(--surface);
@@ -361,8 +364,8 @@ input[type="range"]:focus-visible {
 }
 
 .preset-swatch__dot {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   background: var(--swatch-color);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
@@ -380,7 +383,7 @@ input[type="range"]:focus-visible {
 .color-wells {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 7px;
 }
 
 .color-slot {
@@ -389,7 +392,7 @@ input[type="range"]:focus-visible {
   justify-content: space-between;
   gap: 4px;
   min-width: 0;
-  padding: 6px 6px 6px 8px;
+  padding: 5px 5px 5px 7px;
   border-radius: var(--radius-ctrl);
   border: 1px solid var(--line);
   background: var(--well);
@@ -408,15 +411,15 @@ input[type="range"]:focus-visible {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex: 1;
   min-width: 0;
   cursor: pointer;
 }
 
 .color-swatch {
-  width: 20px;
-  height: 20px;
+  width: 19px;
+  height: 19px;
   border-radius: 5px;
   flex-shrink: 0;
   background: var(--accent);
@@ -453,15 +456,15 @@ input[type="range"]:focus-visible {
 
 .color-slot__hex {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 9.5px;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
   text-transform: uppercase;
 }
 
 .reset-btn {
-  width: 22px;
-  height: 22px;
+  width: 21px;
+  height: 21px;
   border-radius: 5px;
   border: none;
   background: transparent;
@@ -497,13 +500,13 @@ input[type="range"]:focus-visible {
 }
 
 .segmented__btn {
-  height: 27px;
+  height: 25px;
   border: none;
   border-radius: 6px;
   background: transparent;
   color: var(--text-2);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
   transition: background 150ms var(--ease-out), color 150ms var(--ease-out);
@@ -524,7 +527,7 @@ input[type="range"]:focus-visible {
 .slider-row {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .slider-row__head {
@@ -534,7 +537,7 @@ input[type="range"]:focus-visible {
 }
 
 .slider-row__label {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-2);
 }
 
@@ -579,11 +582,11 @@ input[type="range"]:focus-visible {
   transform: scale(1.12);
 }
 
-/* Open Setting Rows (no nested card soup!) */
+/* Open Setting Rows */
 .setting-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .setting-row {
@@ -591,13 +594,13 @@ input[type="range"]:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  height: 25px;
-  padding: 0 2px;
+  height: 23px;
+  padding: 0 1px;
   cursor: pointer;
 }
 
 .setting-row__label {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text);
 }
 
@@ -610,8 +613,8 @@ input[type="range"]:focus-visible {
 
 .switch-track {
   position: relative;
-  width: 32px;
-  height: 18px;
+  width: 30px;
+  height: 17px;
   border-radius: 99px;
   background: rgba(255, 255, 255, 0.14);
   flex-shrink: 0;
@@ -622,8 +625,8 @@ input[type="range"]:focus-visible {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   background: #f3f5f9;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
@@ -635,19 +638,33 @@ input[type="range"]:focus-visible {
 }
 
 .switch-input:checked + .switch-track .switch-thumb {
-  transform: translateX(14px);
+  transform: translateX(13px);
+}
+
+.switch-track--sm {
+  width: 26px;
+  height: 15px;
+}
+
+.switch-track--sm .switch-thumb {
+  width: 11px;
+  height: 11px;
+}
+
+.switch-input:checked + .switch-track--sm .switch-thumb {
+  transform: translateX(11px);
 }
 
 /* Action Buttons */
 .action-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 7px;
-  padding-top: 2px;
+  gap: 6px;
+  padding-top: 1px;
 }
 
 .action-btn {
-  height: 30px;
+  height: 28px;
   border-radius: var(--radius-ctrl);
   border: 1px solid var(--line-strong);
   background: var(--surface);
@@ -685,27 +702,27 @@ input[type="range"]:focus-visible {
 
 .action-btn--full {
   width: 100%;
-  height: 32px;
+  height: 29px;
 }
 
-/* 5. Monitor Select */
+/* 5. Monitor Select & Compact Auto-Update Strip */
 .select-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
 
 .select-wrap {
   position: relative;
   flex: 1;
-  max-width: 228px;
+  max-width: 234px;
 }
 
 .clean-select {
   width: 100%;
-  height: 30px;
-  padding: 0 26px 0 10px;
+  height: 28px;
+  padding: 0 26px 0 9px;
   border-radius: var(--radius-ctrl);
   border: 1px solid var(--line-strong);
   background: var(--well);
@@ -737,11 +754,110 @@ input[type="range"]:focus-visible {
   pointer-events: none;
 }
 
+.update-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 26px;
+  padding-top: 3px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.update-strip__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.update-strip__label {
+  font-size: 11px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.update-strip__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.update-status {
+  font-size: 10.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 118px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.update-status.is-ok {
+  color: var(--status-ok);
+}
+
+.update-status.is-busy {
+  color: var(--text-2);
+}
+
+.update-status.is-warn {
+  color: var(--status-pause);
+}
+
+.update-link {
+  border: none;
+  background: rgba(var(--accent-rgb), 0.16);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms var(--ease-out);
+}
+
+.update-link:hover {
+  background: rgba(var(--accent-rgb), 0.3);
+}
+
+.check-btn {
+  height: 23px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms var(--ease-out), color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+
+.check-btn:hover {
+  background: var(--surface-hover);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: var(--text);
+}
+
+.check-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 /* 6. Quiet Footer */
 .footer-bar {
-  height: 44px;
+  height: 42px;
   flex-shrink: 0;
-  padding: 0 15px;
+  padding: 0 14px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -750,11 +866,11 @@ input[type="range"]:focus-visible {
 }
 
 .footer-btn {
-  height: 32px;
+  height: 30px;
   border-radius: var(--radius-ctrl);
   border: 1px solid var(--line-strong);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
@@ -781,7 +897,7 @@ input[type="range"]:focus-visible {
 }
 
 .footer-btn--exit {
-  padding: 0 16px;
+  padding: 0 15px;
   background: transparent;
   border-color: var(--line);
   color: var(--danger-text);
