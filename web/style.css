@@ -113,6 +113,12 @@ body {
   animation: hud-pulse 1.4s ease-in-out infinite;
 }
 
+body.is-paused .hud__rec-dot,
+body.is-eco .hud__rec-dot {
+  animation: none !important;
+  opacity: 0.85;
+}
+
 .hud__tag {
   color: var(--hud-accent);
 }

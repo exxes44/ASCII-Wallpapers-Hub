@@ -95,10 +95,15 @@
     retro: false,
     intensity: 1.0,
     paused: false,
+    targetFps: 0,
     renderer: "webgl2-ascii",
     imageLoaded: false,
     fps: 60
   };
+
+  let rafId = 0;
+  let fpsTimerId = 0;
+  let lastDrawTs = 0;
 
   const cursor = { targetX: 0, targetY: 0, x: 0, y: 0, vx: 0, vy: 0 };
   const fx = { lightning: 0.0, emberSurge: 0.0, shimmer: 0.0, eclipse: 0.0, nextAutoLightning: 15 + Math.random() * 18 };
@@ -1057,18 +1062,66 @@
     }
   }
 
+  function scheduleNextTick(frameStartTs) {
+    if (state.paused) return;
+    const cap = state.targetFps;
+    if (cap > 0 && cap <= 45) {
+      const intervalMs = 1000.0 / cap;
+      const elapsed = performance.now() - frameStartTs;
+      const waitMs = Math.max(4, Math.floor(intervalMs - elapsed - 3));
+      fpsTimerId = window.setTimeout(function () {
+        fpsTimerId = 0;
+        if (!state.paused) {
+          rafId = requestAnimationFrame(tick);
+        }
+      }, waitMs);
+    } else {
+      rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  function startLoop() {
+    if (!rafId && !fpsTimerId && !state.paused) {
+      lastNow = performance.now();
+      lastDrawTs = 0;
+      rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  function stopLoop() {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    if (fpsTimerId) { clearTimeout(fpsTimerId); fpsTimerId = 0; }
+  }
+
+  function renderOnceIfPaused() {
+    if (!state.paused) return;
+    if (gl) renderWebGL2(); else renderCanvas2D();
+  }
+
   function tick(now) {
+    rafId = 0;
+    if (state.paused) return;
+
+    const cap = state.targetFps;
+    if (cap > 45 && lastDrawTs > 0 && (now - lastDrawTs) < (1000.0 / cap) - 1.5) {
+      rafId = requestAnimationFrame(tick);
+      return;
+    }
+    lastDrawTs = now;
+
     const rawDt = (now - lastNow) * 0.001;
     lastNow = now;
-    const dt = clamp(rawDt, 0.001, 0.05);
+    const dt = clamp(rawDt, 0.001, 0.085);
 
-    fpsFrames++; fpsAccum += rawDt;
-    if (fpsAccum >= 0.5) { state.fps = Math.round(fpsFrames / fpsAccum); fpsFrames = 0; fpsAccum = 0; }
+    if (rawDt > 0.0005 && rawDt < 0.5) {
+      fpsFrames++; fpsAccum += rawDt;
+      if (fpsAccum >= 0.4) { state.fps = Math.round(fpsFrames / fpsAccum); fpsFrames = 0; fpsAccum = 0; }
+    }
 
-    if (!state.paused) stepSimulation(dt);
+    stepSimulation(dt);
     if (gl) renderWebGL2(); else renderCanvas2D();
     if (state.imageLoaded && !firstFrameSent) notifyFirstFrame();
-    requestAnimationFrame(tick);
+    scheduleNextTick(now);
   }
 
   function applyLoadedImage(img) {
@@ -1118,14 +1171,34 @@
     if (!THEMES[key]) key = "crimson";
     state.theme = key;
     syncBodyBg();
+    renderOnceIfPaused();
   }
 
-  function setAccentColor(hex) { state.accentColor = normalizeHex(hex); }
-  function setBgColor(hex) { state.bgColor = normalizeHex(hex); syncBodyBg(); }
-  function setScale(val) { const n = parseFloat(val); if (!isNaN(n)) state.scale = clamp(n, 0.8, 1.3); }
-  function setRetro(flag) { state.retro = flag === true || flag === 1 || flag === "1" || flag === "true"; }
-  function setIntensity(val) { const n = parseFloat(val); if (!isNaN(n)) state.intensity = clamp(n, 0.4, 1.5); }
-  function setPaused(flag) { state.paused = Boolean(flag); }
+  function setAccentColor(hex) { state.accentColor = normalizeHex(hex); renderOnceIfPaused(); }
+  function setBgColor(hex) { state.bgColor = normalizeHex(hex); syncBodyBg(); renderOnceIfPaused(); }
+  function setScale(val) { const n = parseFloat(val); if (!isNaN(n)) { state.scale = clamp(n, 0.8, 1.3); renderOnceIfPaused(); } }
+  function setRetro(flag) { state.retro = flag === true || flag === 1 || flag === "1" || flag === "true"; renderOnceIfPaused(); }
+  function setIntensity(val) { const n = parseFloat(val); if (!isNaN(n)) { state.intensity = clamp(n, 0.4, 1.5); renderOnceIfPaused(); } }
+  function setPaused(flag) {
+    const next = Boolean(flag);
+    if (state.paused === next) return;
+    state.paused = next;
+    if (state.paused) stopLoop();
+    else startLoop();
+  }
+  function setTargetFps(fps) {
+    let n = Number(fps);
+    if (!isFinite(n) || n <= 0) n = 0;
+    else n = clamp(Math.round(n), 5, 240);
+    if (state.targetFps === n) return;
+    state.targetFps = n;
+    if (!state.paused && fpsTimerId) {
+      clearTimeout(fpsTimerId);
+      fpsTimerId = 0;
+      lastDrawTs = 0;
+      rafId = requestAnimationFrame(tick);
+    }
+  }
   function setCursor(nx, ny) {
     const x = parseFloat(nx), y = parseFloat(ny);
     if (isFinite(x)) cursor.targetX = clamp(x, 0.0, 1.0) * 2.0 - 1.0;
@@ -1157,6 +1230,7 @@
       retro: state.retro,
       intensity: state.intensity,
       paused: state.paused,
+      targetFps: state.targetFps,
       fps: state.fps,
       renderer: state.renderer,
       imageLoaded: state.imageLoaded,
@@ -1167,7 +1241,7 @@
   window.AsciiEye = {
     setScene, setCursor, setTheme,
     setEyeColor: setAccentColor,
-    setAccentColor, setBgColor, setScale, setRetro, setIntensity, setPaused,
+    setAccentColor, setBgColor, setScale, setRetro, setIntensity, setPaused, setTargetFps,
     setMode: function () {}, setHudVisible: function () {}, setClickToBlink: function () {},
     triggerBlink, triggerGlitch, triggerRage, getState
   };
@@ -1211,5 +1285,5 @@
   if (!initWebGL2()) initCanvas2D();
   resize();
   loadSceneArtwork(state.scene);
-  requestAnimationFrame(tick);
+  startLoop();
 })();

@@ -1489,6 +1489,7 @@ void main() {
       hudVisible: false,
       scale: 1.0,
       paused: false,
+      targetFps: 0,
       fps: 60,
       gazeX: 0.0,
       gazeY: 0.0,
@@ -1498,7 +1499,9 @@ void main() {
     // Physics & animation internal variables
     var time = 0.0;
     var rafId = 0;
+    var fpsTimerId = 0;
     var lastFrameTs = 0;
+    var lastDrawTs = 0;
     var renderedFrameCount = 0;
     var notifiedFirstFrame = false;
 
@@ -2072,17 +2075,45 @@ void main() {
       }
     }
 
+    function scheduleNextFrame(frameStartTs) {
+      if (state.paused) return;
+      var cap = state.targetFps;
+      if (cap > 0 && cap <= 45) {
+        var intervalMs = 1000.0 / cap;
+        var elapsed = (window.performance ? performance.now() : Date.now()) - frameStartTs;
+        var waitMs = Math.max(4, Math.floor(intervalMs - elapsed - 3));
+        fpsTimerId = window.setTimeout(function () {
+          fpsTimerId = 0;
+          if (!state.paused) {
+            rafId = window.requestAnimationFrame(frameLoop);
+          }
+        }, waitMs);
+      } else {
+        rafId = window.requestAnimationFrame(frameLoop);
+      }
+    }
+
     function frameLoop(ts) {
+      rafId = 0;
       if (state.paused) {
-        rafId = 0;
         return;
       }
+      var cap = state.targetFps;
+      if (cap > 45 && lastDrawTs > 0) {
+        var minInterval = 1000.0 / cap;
+        if (ts - lastDrawTs < minInterval - 1.5) {
+          rafId = window.requestAnimationFrame(frameLoop);
+          return;
+        }
+      }
+      lastDrawTs = ts;
+
       if (!lastFrameTs) lastFrameTs = ts;
       var rawDt = (ts - lastFrameTs) * 0.001;
       lastFrameTs = ts;
 
-      // Guard against huge dt jumps on tab switch / unpause
-      var dt = clamp(rawDt, 0.001, 0.05);
+      // Guard against huge dt jumps on tab switch / unpause while preserving real-time speed at 15-30 FPS
+      var dt = clamp(rawDt, 0.001, 0.085);
 
       // Smooth FPS measurement
       if (rawDt > 0.0005 && rawDt < 0.5) {
@@ -2102,12 +2133,13 @@ void main() {
         updateDynamicHud();
       }
 
-      rafId = window.requestAnimationFrame(frameLoop);
+      scheduleNextFrame(ts);
     }
 
     function startLoop() {
-      if (!rafId && !state.paused) {
+      if (!rafId && !fpsTimerId && !state.paused) {
         lastFrameTs = 0;
+        lastDrawTs = 0;
         rafId = window.requestAnimationFrame(frameLoop);
       }
     }
@@ -2116,6 +2148,10 @@ void main() {
       if (rafId) {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
+      }
+      if (fpsTimerId) {
+        window.clearTimeout(fpsTimerId);
+        fpsTimerId = 0;
       }
     }
 
@@ -2220,11 +2256,33 @@ void main() {
       var next = Boolean(paused);
       if (state.paused === next) return;
       state.paused = next;
+      if (document.body) {
+        document.body.classList.toggle("is-paused", state.paused);
+      }
       if (state.paused) {
         stopLoop();
       } else {
         startLoop();
       }
+    }
+
+    function setTargetFps(fps) {
+      var n = Number(fps);
+      if (!isFinite(n) || n <= 0) n = 0;
+      else n = clamp(Math.round(n), 5, 240);
+      if (state.targetFps === n) return true;
+      state.targetFps = n;
+      if (document.body) {
+        document.body.classList.toggle("is-eco", n > 0 && n <= 45);
+      }
+      // Wake immediately when switching from throttled sleep back to full speed!
+      if (!state.paused && fpsTimerId) {
+        window.clearTimeout(fpsTimerId);
+        fpsTimerId = 0;
+        lastDrawTs = 0;
+        rafId = window.requestAnimationFrame(frameLoop);
+      }
+      return true;
     }
 
     function triggerBlink() {
@@ -2267,6 +2325,7 @@ void main() {
         hudVisible: state.hudVisible,
         scale: state.scale,
         paused: state.paused,
+        targetFps: state.targetFps,
         fps: state.fps,
         gazeX: Number(state.gazeX.toFixed(4)),
         gazeY: Number(state.gazeY.toFixed(4)),
@@ -2293,6 +2352,7 @@ void main() {
       setHudVisible: setHudVisible,
       setScale: setScale,
       setPaused: setPaused,
+      setTargetFps: setTargetFps,
       triggerBlink: triggerBlink,
       triggerGlitch: triggerGlitch,
       setRage: setRage,

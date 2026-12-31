@@ -38,6 +38,7 @@ namespace AsciiEyeWallpaper
         private bool _hasLastCursor;
         private bool _lastLeftDown;
         private DateTime _lastClickBlinkUtc = DateTime.MinValue;
+        private bool _sessionLocked;
         private bool _disposed;
 
         public event Action StateChanged;
@@ -91,10 +92,10 @@ namespace AsciiEyeWallpaper
                 if (h != null) h(title, body);
             };
 
-            _gazeTimer = new Timer { Interval = 16 }; // ~60 Hz
+            _gazeTimer = new Timer { Interval = 16 }; // Adaptive: 16ms active desktop, 33ms background, 250ms all occluded
             _gazeTimer.Tick += GazeTimer_Tick;
 
-            _fullscreenTimer = new Timer { Interval = 500 };
+            _fullscreenTimer = new Timer { Interval = 350 };
             _fullscreenTimer.Tick += FullscreenTimer_Tick;
 
             _displayChangeDebounce = new Timer { Interval = 450 };
@@ -133,6 +134,28 @@ namespace AsciiEyeWallpaper
             _shellBroadcastWindow = new ShellBroadcastWindow(ScheduleExplorerReattach);
 
             SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+            SystemEvents.SessionSwitch += OnSessionSwitch;
+        }
+
+        private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+        {
+            if (_disposed) return;
+            if (e.Reason == SessionSwitchReason.SessionLock ||
+                e.Reason == SessionSwitchReason.ConsoleDisconnect ||
+                e.Reason == SessionSwitchReason.RemoteDisconnect)
+            {
+                _sessionLocked = true;
+                _log("Windows session locked; pausing all wallpaper monitors (0 FPS).");
+                InvokeOrRun(() => EvaluatePowerStates());
+            }
+            else if (e.Reason == SessionSwitchReason.SessionUnlock ||
+                     e.Reason == SessionSwitchReason.ConsoleConnect ||
+                     e.Reason == SessionSwitchReason.RemoteConnect)
+            {
+                _sessionLocked = false;
+                _log("Windows session unlocked; resuming smart wallpaper power evaluation.");
+                InvokeOrRun(() => EvaluatePowerStates());
+            }
         }
 
         private void ScheduleExplorerReattach()
@@ -424,7 +447,14 @@ namespace AsciiEyeWallpaper
                         form.MonitorIndex, sample.Phase, sample.Nx, sample.Ny, cursorPt.X, cursorPt.Y));
                 }
 
-                form.PushCursorNormalized(sample.Nx, sample.Ny);
+                if (cursorIsHere && form.PowerMode == MonitorPowerMode.IdleMonitor)
+                {
+                    // Instant zero-latency boost to MAX FPS the millisecond the cursor enters an open secondary monitor!
+                    form.SetPowerMode(MonitorPowerMode.FullDesktop, 0);
+                    if (_gazeTimer.Interval != 16) _gazeTimer.Interval = 16;
+                }
+
+                form.PushCursorNormalized(sample.Nx, sample.Ny, nowMs);
                 if (isEyeMode && sample.RequestBlink)
                 {
                     form.TriggerBlink();
@@ -438,7 +468,7 @@ namespace AsciiEyeWallpaper
                 return;
 
             _healthTickCounter++;
-            if (_healthTickCounter >= 6)
+            if (_healthTickCounter >= 9) // ~3.15s health watchdog
             {
                 _healthTickCounter = 0;
                 foreach (var f in _forms)
@@ -447,95 +477,276 @@ namespace AsciiEyeWallpaper
                 }
             }
 
-            if (!_settings.PauseOnFullscreen)
+            EvaluatePowerStates();
+        }
+
+        private void EvaluatePowerStates()
+        {
+            if (_disposed || _forms.Count == 0)
+                return;
+
+            // 1. Locked Windows session -> 0 FPS on all monitors immediately
+            if (_sessionLocked)
             {
                 foreach (var f in _forms)
-                    f.SetAutoPausedByFullscreen(false);
+                    f.SetPowerMode(MonitorPowerMode.Occluded, 0);
+                UpdateAdaptiveGazeTimerInterval();
                 return;
             }
 
-            Rectangle? fullscreenMonRect = GetForegroundFullscreenMonitorRect();
+            // 2. Smart power saving disabled by user -> MAX FPS everywhere
+            if (!_settings.PauseOnFullscreen)
+            {
+                foreach (var f in _forms)
+                    f.SetPowerMode(MonitorPowerMode.FullDesktop, 0);
+                UpdateAdaptiveGazeTimerInterval();
+                return;
+            }
+
+            // 3. Collect all visible, non-cloaked, opaque app windows once per tick (<0.2ms)
+            IntPtr fg = NativeMethods.GetForegroundWindow();
+            bool desktopOrShellFocused = IsDesktopOrShellWindow(fg);
+
+            NativeMethods.POINT ptRaw;
+            bool hasCursor = NativeMethods.GetCursorPos(out ptRaw);
+            Point cursorPt = hasCursor ? new Point(ptRaw.X, ptRaw.Y) : Point.Empty;
+
+            var appWindows = CollectVisibleAppWindowRects();
+
             foreach (var form in _forms)
             {
-                bool pauseThis = fullscreenMonRect.HasValue && fullscreenMonRect.Value.IntersectsWith(form.TargetScreenBounds);
-                form.SetAutoPausedByFullscreen(pauseThis);
+                Rectangle monBounds = form.TargetScreenBounds;
+                Rectangle workArea = form.TargetWorkingArea;
+                if (workArea.Width <= 0 || workArea.Height <= 0)
+                    workArea = monBounds;
+
+                double monPixels = Math.Max(1.0, (double)monBounds.Width * monBounds.Height);
+                double workPixels = Math.Max(1.0, (double)workArea.Width * workArea.Height);
+
+                bool isOccluded = false;
+                bool hasOpenAppWindow = false;
+                var overlappingRects = new List<Rectangle>();
+
+                for (int i = 0; i < appWindows.Count; i++)
+                {
+                    AppWindowInfo win = appWindows[i];
+                    Rectangle interMon = Rectangle.Intersect(win.Rect, monBounds);
+                    if (interMon.Width <= 0 || interMon.Height <= 0)
+                        continue;
+
+                    double monCover = ((double)interMon.Width * interMon.Height) / monPixels;
+                    Rectangle interWork = Rectangle.Intersect(win.Rect, workArea);
+                    double workCover = (interWork.Width > 0 && interWork.Height > 0)
+                        ? ((double)interWork.Width * interWork.Height) / workPixels
+                        : 0.0;
+
+                    // Fullscreen game/video OR maximized/full-work-area window covering >=93% of this monitor -> Occluded (0 FPS!)
+                    if (monCover >= 0.95 || workCover >= 0.93 || (win.IsMaximized && workCover >= 0.85))
+                    {
+                        isOccluded = true;
+                        break;
+                    }
+
+                    // Only treat meaningful app windows (>=12% of monitor work area) as covering desktop;
+                    // small floating desktop widgets (e.g. compact VPS Monitor) leave desktop open!
+                    if (workCover >= 0.12)
+                    {
+                        hasOpenAppWindow = true;
+                        overlappingRects.Add(interWork);
+                    }
+                }
+
+                // Check if multiple tiled/side-by-side app windows jointly cover >=94% of this monitor's work area
+                if (!isOccluded && overlappingRects.Count >= 2)
+                {
+                    int coveredSamples = 0;
+                    const int GRID = 8;
+                    for (int gy = 0; gy < GRID; gy++)
+                    {
+                        int sy = workArea.Top + ((gy * 2 + 1) * workArea.Height) / (GRID * 2);
+                        for (int gx = 0; gx < GRID; gx++)
+                        {
+                            int sx = workArea.Left + ((gx * 2 + 1) * workArea.Width) / (GRID * 2);
+                            for (int r = 0; r < overlappingRects.Count; r++)
+                            {
+                                if (overlappingRects[r].Contains(sx, sy))
+                                {
+                                    coveredSamples++;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (coveredSamples >= 60) // >= 93.75% of work area covered by tiled apps
+                    {
+                        isOccluded = true;
+                    }
+                }
+
+                if (isOccluded)
+                {
+                    form.SetPowerMode(MonitorPowerMode.Occluded, 0);
+                }
+                else if (!hasOpenAppWindow)
+                {
+                    // Clean, unobstructed desktop on this monitor!
+                    bool cursorOnThisMon = hasCursor && monBounds.Contains(cursorPt);
+                    if (cursorOnThisMon || desktopOrShellFocused || _forms.Count == 1)
+                        form.SetPowerMode(MonitorPowerMode.FullDesktop, 0); // MAX FPS!
+                    else
+                        form.SetPowerMode(MonitorPowerMode.IdleMonitor, 30); // Smooth 30 FPS on idle secondary monitor
+                }
+                else
+                {
+                    // App window(s) partially open over this monitor:
+                    // MAX FPS only when user explicitly focused the desktop/shell; otherwise smooth 18 FPS eco mode!
+                    if (desktopOrShellFocused)
+                        form.SetPowerMode(MonitorPowerMode.FullDesktop, 0);
+                    else
+                        form.SetPowerMode(MonitorPowerMode.BackgroundApp, 18);
+                }
             }
+
+            UpdateAdaptiveGazeTimerInterval();
         }
 
-        private Rectangle? GetForegroundFullscreenMonitorRect()
+        private void UpdateAdaptiveGazeTimerInterval()
         {
-            IntPtr fg = NativeMethods.GetForegroundWindow();
-            if (fg == IntPtr.Zero || !NativeMethods.IsWindowVisible(fg) || NativeMethods.IsIconic(fg))
-                return null;
+            if (_disposed || _gazeTimer == null) return;
 
+            bool anyActive = false;
+            bool anyFullDesktop = false;
             foreach (var f in _forms)
             {
-                if (f.IsHandleCreated && fg == f.Handle)
-                    return null;
+                if (!f.GetEffectivePaused())
+                {
+                    anyActive = true;
+                    if (f.PowerMode == MonitorPowerMode.FullDesktop)
+                        anyFullDesktop = true;
+                }
             }
 
-            string cls = NativeMethods.GetClassNameString(fg);
-            if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
-                cls == "Shell_SecondaryTrayWnd" || cls == "NotifyIconOverflowWindow" ||
-                cls == "TopLevelWindowForOverflowXamlIsland")
+            int desiredMs = !anyActive ? 250 : (anyFullDesktop ? 16 : 33);
+            if (_gazeTimer.Interval != desiredMs)
+                _gazeTimer.Interval = desiredMs;
+        }
+
+        private struct AppWindowInfo
+        {
+            public Rectangle Rect;
+            public bool IsMaximized;
+        }
+
+        private List<AppWindowInfo> CollectVisibleAppWindowRects()
+        {
+            var result = new List<AppWindowInfo>();
+            uint selfPid = (uint)Process.GetCurrentProcess().Id;
+
+            NativeMethods.EnumWindows((hWnd, lParam) =>
             {
-                return null;
-            }
+                if (hWnd == IntPtr.Zero || !NativeMethods.IsWindowVisible(hWnd) || NativeMethods.IsIconic(hWnd))
+                    return true;
 
-            long fgEx = NativeMethods.GetWindowLongPtr(fg, NativeMethods.GWL_EXSTYLE);
-            if ((fgEx & (long)(NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_TRANSPARENT)) != 0)
-                return null;
+                // Skip Win11 DWM-cloaked UWP / virtual-desktop background windows!
+                int cloaked = 0;
+                if (NativeMethods.DwmGetWindowAttribute(hWnd, NativeMethods.DWMWA_CLOAKED, out cloaked, sizeof(int)) == 0 && cloaked != 0)
+                    return true;
 
-            uint pid;
-            NativeMethods.GetWindowThreadProcessId(fg, out pid);
-            if (pid == (uint)Process.GetCurrentProcess().Id)
-                return null;
+                long exStyle = NativeMethods.GetWindowLongPtr(hWnd, NativeMethods.GWL_EXSTYLE);
+                if ((exStyle & (long)(NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_TRANSPARENT)) != 0)
+                    return true;
 
+                // Skip translucent/invisible layered overlays
+                if ((exStyle & (long)NativeMethods.WS_EX_LAYERED) != 0)
+                {
+                    uint crKey;
+                    byte alpha;
+                    uint flags;
+                    if (NativeMethods.GetLayeredWindowAttributes(hWnd, out crKey, out alpha, out flags))
+                    {
+                        if ((flags & NativeMethods.LWA_ALPHA) != 0 && alpha < 230)
+                            return true;
+                    }
+                }
+
+                string cls = NativeMethods.GetClassNameString(hWnd);
+                if (IsIgnoredShellClass(cls))
+                    return true;
+
+                uint pid;
+                NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
+                if (pid == selfPid)
+                    return true;
+
+                NativeMethods.RECT r;
+                if (NativeMethods.DwmGetWindowAttribute(hWnd, NativeMethods.DWMWA_EXTENDED_FRAME_BOUNDS, out r, System.Runtime.InteropServices.Marshal.SizeOf(typeof(NativeMethods.RECT))) != 0)
+                {
+                    if (!NativeMethods.GetWindowRect(hWnd, out r))
+                        return true;
+                }
+
+                if (r.Width < 180 || r.Height < 140)
+                    return true;
+
+                if (IsIgnoredShellProcess(pid))
+                    return true;
+
+                result.Add(new AppWindowInfo
+                {
+                    Rect = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom),
+                    IsMaximized = NativeMethods.IsZoomed(hWnd)
+                });
+                return true;
+            }, IntPtr.Zero);
+
+            return result;
+        }
+
+        private static bool IsIgnoredShellClass(string cls)
+        {
+            return cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+                   cls == "Shell_SecondaryTrayWnd" || cls == "NotifyIconOverflowWindow" ||
+                   cls == "TopLevelWindowForOverflowXamlIsland" ||
+                   cls == "Windows.UI.Core.CoreWindow" ||
+                   cls == "ApplicationManager_DesktopShellWindow" ||
+                   cls == "EdgeUiInputTopWndClass" || cls == "NativeHWNDHost";
+        }
+
+        private static bool IsIgnoredShellProcess(uint pid)
+        {
             try
             {
                 using (var proc = Process.GetProcessById((int)pid))
                 {
                     string pname = proc.ProcessName;
-                    if (string.Equals(pname, "explorer", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(pname, "smooth", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(pname, "SearchHost", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(pname, "StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(pname, "ShellExperienceHost", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(pname, "TextInputHost", StringComparison.OrdinalIgnoreCase))
-                    {
-                        return null;
-                    }
+                    return string.Equals(pname, "smooth", StringComparison.OrdinalIgnoreCase) ||
+                           string.Equals(pname, "SearchHost", StringComparison.OrdinalIgnoreCase) ||
+                           string.Equals(pname, "StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase) ||
+                           string.Equals(pname, "ShellExperienceHost", StringComparison.OrdinalIgnoreCase) ||
+                           string.Equals(pname, "TextInputHost", StringComparison.OrdinalIgnoreCase);
                 }
             }
             catch
             {
-                // Access denied on elevated process (e.g., fullscreen game) -> keep checking rect!
+                // Access denied on elevated process (e.g. fullscreen game) -> definitely NOT an ignored shell app!
+                return false;
             }
+        }
 
-            NativeMethods.RECT fgRect;
-            if (!NativeMethods.GetWindowRect(fg, out fgRect))
-                return null;
-
-            if (fgRect.Width <= 0 || fgRect.Height <= 0)
-                return null;
-
-            IntPtr hMon = NativeMethods.MonitorFromWindow(fg, NativeMethods.MONITOR_DEFAULTTONEAREST);
-            var mi = new NativeMethods.MONITORINFO();
-            mi.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(NativeMethods.MONITORINFO));
-            if (!NativeMethods.GetMonitorInfo(hMon, ref mi))
-                return null;
-
-            bool coversMonitor =
-                fgRect.Left <= mi.rcMonitor.Left &&
-                fgRect.Top <= mi.rcMonitor.Top &&
-                fgRect.Right >= mi.rcMonitor.Right &&
-                fgRect.Bottom >= mi.rcMonitor.Bottom;
-
-            if (!coversMonitor)
-                return null;
-
-            return Rectangle.FromLTRB(
-                mi.rcMonitor.Left, mi.rcMonitor.Top, mi.rcMonitor.Right, mi.rcMonitor.Bottom);
+        private bool IsDesktopOrShellWindow(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero) return true;
+            string cls = NativeMethods.GetClassNameString(hWnd);
+            if (cls == "Progman" || cls == "WorkerW" || cls == "SysListView32" ||
+                cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd")
+            {
+                return true;
+            }
+            uint pid;
+            NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
+            if (pid == (uint)Process.GetCurrentProcess().Id)
+                return true; // Our own tray MenuForm!
+            return IsIgnoredShellProcess(pid);
         }
 
         private static bool IsDesktopForeground()
@@ -1063,6 +1274,7 @@ namespace AsciiEyeWallpaper
 
             _log("Shutting down wallpaper host cleanly (" + _forms.Count + " window(s))...");
             try { SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged; } catch { }
+            try { SystemEvents.SessionSwitch -= OnSessionSwitch; } catch { }
             try { _updateManager.Dispose(); } catch { }
             try { _gazeTimer.Stop(); _gazeTimer.Dispose(); } catch { }
             try { _fullscreenTimer.Stop(); _fullscreenTimer.Dispose(); } catch { }

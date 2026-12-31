@@ -8,6 +8,14 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace AsciiEyeWallpaper
 {
+    internal enum MonitorPowerMode
+    {
+        FullDesktop = 0,   // Desktop open & active on this monitor -> Max FPS (native refresh)
+        IdleMonitor = 1,   // Secondary monitor with open desktop while cursor is elsewhere -> 30 FPS
+        BackgroundApp = 2, // App window open over part of monitor, desktop inactive -> 18 FPS
+        Occluded = 3       // Covered by fullscreen/maximized/tiled apps or locked -> 0 FPS (paused)
+    }
+
     internal sealed class WallpaperForm : Form
     {
         private const int WM_MOUSEACTIVATE = 0x0021;
@@ -39,6 +47,9 @@ namespace AsciiEyeWallpaper
         private double _lastSentNy = -1.0;
         private bool _autoPausedByFullscreen;
         private bool? _lastEffectivePaused;
+        private MonitorPowerMode _powerMode = MonitorPowerMode.FullDesktop;
+        private int _targetFps; // 0 = uncapped max FPS, >0 = throttled FPS
+        private long _lastCursorPushMs;
         private int _syncRetriesLeft;
         private int _attachRetriesLeft;
         private bool _isClosing;
@@ -47,9 +58,12 @@ namespace AsciiEyeWallpaper
         public string MonitorDeviceName { get; private set; }
         public bool IsPrimaryMonitor { get; private set; }
         public Rectangle TargetScreenBounds { get; private set; }
+        public Rectangle TargetWorkingArea { get; private set; }
         public DesktopEmbedResult LastEmbedResult { get; private set; }
         public SmartGazeState GazeState { get; private set; }
         public bool IsAutoPausedByFullscreen { get { return _autoPausedByFullscreen; } }
+        public MonitorPowerMode PowerMode { get { return _powerMode; } }
+        public int TargetFps { get { return _targetFps; } }
         public bool IsWebViewReady { get { return _webViewReady && !_isClosing; } }
         public bool IsFirstFrameRevealed { get { return _firstFrameRevealed; } }
         public double LastSentNx { get { return _lastSentNx; } }
@@ -73,6 +87,7 @@ namespace AsciiEyeWallpaper
             MonitorDeviceName = screen.DeviceName;
             IsPrimaryMonitor = screen.Primary;
             TargetScreenBounds = screen.Bounds;
+            TargetWorkingArea = screen.WorkingArea;
             GazeState = new SmartGazeState(monitorIndex);
 
             _settings = settings;
@@ -484,6 +499,7 @@ namespace AsciiEyeWallpaper
                     "if(window.AsciiEye.setBgColor)window.AsciiEye.setBgColor('{3}');" +
                     "if(window.AsciiEye.setScale)window.AsciiEye.setScale({4});" +
                     "if(window.AsciiEye.setHudVisible)window.AsciiEye.setHudVisible({5});" +
+                    "if(window.AsciiEye.setTargetFps)window.AsciiEye.setTargetFps({7});" +
                     "if(window.AsciiEye.setPaused)window.AsciiEye.setPaused({6});" +
                     "'ok'}}else{{'pending'}}",
                     EscapeJs(_settings.Mode),
@@ -492,7 +508,8 @@ namespace AsciiEyeWallpaper
                     EscapeJs(_settings.BgColor),
                     scaleStr,
                     hudStr,
-                    pausedStr);
+                    pausedStr,
+                    _targetFps);
             }
             else
             {
@@ -511,6 +528,7 @@ namespace AsciiEyeWallpaper
                     "if(window.AsciiEye.setRetro)window.AsciiEye.setRetro({3});" +
                     "if(window.AsciiEye.setIntensity)window.AsciiEye.setIntensity({4});" +
                     "if(window.AsciiEye.setScale)window.AsciiEye.setScale({5});" +
+                    "if(window.AsciiEye.setTargetFps)window.AsciiEye.setTargetFps({8});" +
                     "if(window.AsciiEye.setPaused)window.AsciiEye.setPaused({6});" +
                     "'ok'}}else{{'pending'}}",
                     EscapeJs(_settings.KnightTheme),
@@ -520,7 +538,8 @@ namespace AsciiEyeWallpaper
                     intensityStr,
                     scaleStr,
                     pausedStr,
-                    sceneCall);
+                    sceneCall,
+                    _targetFps);
             }
 
             ExecuteScriptSafe(js, result =>
@@ -595,12 +614,54 @@ namespace AsciiEyeWallpaper
             ExecuteScriptSafe("if(window.AsciiEye&&window.AsciiEye.setHudVisible)window.AsciiEye.setHudVisible(" + (visible ? "true" : "false") + ");");
         }
 
+        public void PushTargetFps(int fps)
+        {
+            if (fps < 0) fps = 0;
+            ExecuteScriptSafe("if(window.AsciiEye&&window.AsciiEye.setTargetFps)window.AsciiEye.setTargetFps(" + fps.ToString(CultureInfo.InvariantCulture) + ");");
+        }
+
+        public void SetPowerMode(MonitorPowerMode mode, int targetFps)
+        {
+            if (targetFps < 0) targetFps = 0;
+            bool pause = (mode == MonitorPowerMode.Occluded);
+            bool modeChanged = _powerMode != mode;
+            bool fpsChanged = _targetFps != targetFps;
+
+            _powerMode = mode;
+            _targetFps = targetFps;
+
+            if (modeChanged)
+            {
+                _log(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "[Mon {0}] Power mode -> {1} ({2})",
+                    MonitorIndex,
+                    mode,
+                    pause ? "0 FPS paused" : (targetFps == 0 ? "MAX FPS" : targetFps + " FPS")));
+            }
+
+            if (fpsChanged && !pause)
+            {
+                PushTargetFps(targetFps);
+            }
+
+            if (_autoPausedByFullscreen != pause)
+            {
+                _autoPausedByFullscreen = pause;
+                SyncEffectivePauseState();
+                if (!pause)
+                {
+                    PushTargetFps(targetFps);
+                }
+            }
+        }
+
         public void SetAutoPausedByFullscreen(bool autoPaused)
         {
-            if (_autoPausedByFullscreen == autoPaused) return;
-            _autoPausedByFullscreen = autoPaused;
-            _log("[Mon " + MonitorIndex + "] Fullscreen auto-pause -> " + autoPaused);
-            SyncEffectivePauseState();
+            if (autoPaused)
+                SetPowerMode(MonitorPowerMode.Occluded, 0);
+            else
+                SetPowerMode(MonitorPowerMode.FullDesktop, 0);
         }
 
         public void SyncEffectivePauseState()
@@ -638,16 +699,22 @@ namespace AsciiEyeWallpaper
             ExecuteScriptSafe("if(window.AsciiEye&&window.AsciiEye.triggerRage)window.AsciiEye.triggerRage(4000);");
         }
 
-        public async void PushCursorNormalized(double nx, double ny)
+        public async void PushCursorNormalized(double nx, double ny, long nowMs)
         {
             if (_isClosing || !_webViewReady || _webView == null || _webView.CoreWebView2 == null)
                 return;
             if (GetEffectivePaused() || _cursorDispatchInFlight)
                 return;
 
+            // Match cursor IPC rate to this monitor's active power mode so background monitors don't burn WebView2 IPC!
+            int minIpcIntervalMs = (_targetFps > 0 && _targetFps <= 45) ? Math.Max(16, 1000 / _targetFps) : 14;
+            if (nowMs - _lastCursorPushMs < minIpcIntervalMs)
+                return;
+
             if (Math.Abs(nx - _lastSentNx) < 0.0004 && Math.Abs(ny - _lastSentNy) < 0.0004)
                 return;
 
+            _lastCursorPushMs = nowMs;
             _lastSentNx = nx;
             _lastSentNy = ny;
             _cursorDispatchInFlight = true;

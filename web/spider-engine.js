@@ -301,7 +301,14 @@
     // Offscreen quarter-res additive phosphor bloom layer for blazing neon spider & web aura
     var glowCanvas = document.createElement("canvas");
     var glowCtx = glowCanvas.getContext("2d");
+    // Offscreen static backdrop cache (bg + hub aura + static base code lines -> saves ~85% Canvas2D fillText CPU!)
+    var codeBaseCanvas = document.createElement("canvas");
+    var codeBaseCtx = codeBaseCanvas.getContext("2d", { alpha: false });
     var codeLinesLayout = []; // pre-computed code line positions for silky smooth radial lighting (0 hard clip edge!)
+    var BUCKETS = 6;
+    var segBuckets = [];
+    for (var biInit = 0; biInit < BUCKETS; biInit++) segBuckets.push([]);
+    var excitedSegs = [];
 
     var state = {
       theme: "toxic",
@@ -311,6 +318,7 @@
       retro: false,
       intensity: 0.78,
       paused: false,
+      targetFps: 0,
       fps: 60
     };
 
@@ -320,7 +328,9 @@
 
     var time = 0;
     var rafId = 0;
+    var fpsTimerId = 0;
     var lastFrameTs = 0;
+    var lastDrawTs = 0;
     var renderedFrames = 0;
     var notifiedFirstFrame = false;
     var fpsAccum = 0;
@@ -854,6 +864,9 @@
       codeLinesLayout = [];
       var fontSize = state.retro ? clamp(Math.round(width / 108), 13, 18) : clamp(Math.round(width / 132), 11, 14);
       var lineH = Math.round(fontSize * 1.48);
+      var sc = getSpiderScale();
+      var hubR = 390 * sc;
+      var intens = state.intensity;
 
       // Arrange 3 crisp staggered code editor panes across screen (matching ref 00:05-00:14)
       var colStarts = [
@@ -870,17 +883,54 @@
         while (y < height - 12) {
           var line = lines[idx % lines.length];
           if (line.length > 0) {
+            var midX = col.x + Math.min(line.length * fontSize * 0.32, width * 0.16);
+            var dHub = Math.hypot(midX - webHubX, y - webHubY);
+            var gHub = smoothstep(hubR, 40, dHub) * 0.62;
             codeLinesLayout.push({
               text: line,
               x: col.x,
               y: y,
-              midX: col.x + Math.min(line.length * fontSize * 0.32, width * 0.16),
+              midX: midX,
+              gHub: gHub,
               hasStr: line.indexOf("'") !== -1
             });
           }
           y += lineH;
           idx++;
         }
+      }
+
+      // Pre-render static backdrop (bgColor + hub radial aura + base hub-lit code lines) into offscreen canvas!
+      var bw = Math.max(1, Math.round(width * dpr));
+      var bh = Math.max(1, Math.round(height * dpr));
+      if (codeBaseCanvas.width !== bw || codeBaseCanvas.height !== bh) {
+        codeBaseCanvas.width = bw;
+        codeBaseCanvas.height = bh;
+      }
+      codeBaseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      codeBaseCtx.fillStyle = rgbStr(activeBgRgb);
+      codeBaseCtx.fillRect(0, 0, width, height);
+
+      var bgAura = codeBaseCtx.createRadialGradient(webHubX, webHubY, 20, webHubX, webHubY, Math.max(width, height) * 0.62);
+      bgAura.addColorStop(0.0, rgbaStr(activePal.codeBase, 0.13 * intens));
+      bgAura.addColorStop(0.55, rgbaStr(activePal.codeBase, 0.04 * intens));
+      bgAura.addColorStop(1.0, "rgba(0,0,0,0)");
+      codeBaseCtx.fillStyle = bgAura;
+      codeBaseCtx.fillRect(0, 0, width, height);
+
+      codeBaseCtx.font = '600 ' + fontSize + 'px "Cascadia Mono", "Consolas", "Lucida Console", "Courier New", monospace';
+      codeBaseCtx.textAlign = "left";
+      codeBaseCtx.textBaseline = "top";
+      for (var li = 0; li < codeLinesLayout.length; li++) {
+        var ln = codeLinesLayout[li];
+        var baseCol = ln.hasStr ? activePal.codeStr : activePal.codeBase;
+        var litCol = ln.hasStr ? activePal.codeStr : activePal.codeLit;
+        var cr = lerp(baseCol[0], litCol[0], ln.gHub);
+        var cg = lerp(baseCol[1], litCol[1], ln.gHub);
+        var cb = lerp(baseCol[2], litCol[2], ln.gHub);
+        var alpha = clamp((0.14 + ln.gHub * 0.44) * (0.55 + 0.55 * intens), 0.08, 0.64);
+        codeBaseCtx.fillStyle = "rgba(" + Math.round(cr) + "," + Math.round(cg) + "," + Math.round(cb) + "," + alpha.toFixed(3) + ")";
+        codeBaseCtx.fillText(ln.text, ln.x, ln.y);
       }
 
       codeLayerDirty = false;
@@ -1121,11 +1171,9 @@
       var auraR = 230 * sc;
       var cursorAuraR = 175 * sc;
 
-      // Brightness buckets for crisp high-FPS batched strand rendering (just like the reference code!)
-      var BUCKETS = 6;
-      var segBuckets = [];
-      for (var b = 0; b < BUCKETS; b++) segBuckets.push([]);
-      var excitedSegs = [];
+      // Brightness buckets for crisp high-FPS batched strand rendering (reused arrays -> zero GC churn!)
+      for (var b = 0; b < BUCKETS; b++) segBuckets[b].length = 0;
+      excitedSegs.length = 0;
 
       function pushSeg(x1, y1, x2, y2, mx, my, isCurved, baseAlpha, nodeGlow, proxSpider) {
         var alpha = clamp((baseAlpha + nodeGlow * 0.45 + proxSpider * 0.35) * (0.45 + 0.75 * intens), 0.05, 0.96);
@@ -1285,8 +1333,15 @@
     }
 
     function drawCodeBackdrop(c) {
+      // 1. Blit pre-rendered static base code + bg + hub aura in a single fast drawImage
+      c.drawImage(codeBaseCanvas, 0, 0, width, height);
+
+      // 2. Dynamically highlight ONLY the ~10-18 lines inside spider/cursor illumination radius!
       var intens = state.intensity;
       var sc = getSpiderScale();
+      var spiderR = 250 * sc;
+      var cursorR = 185 * sc;
+      var activeCursor = hasCursorInput && (time - lastCursorMoveTime < 5.0);
       var fontSize = state.retro ? clamp(Math.round(width / 108), 13, 18) : clamp(Math.round(width / 132), 11, 14);
 
       c.save();
@@ -1294,31 +1349,29 @@
       c.textAlign = "left";
       c.textBaseline = "top";
 
-      // Smooth per-line radial illumination (zero hard circular clip seams!)
-      var hubR = 390 * sc;
-      var spiderR = 250 * sc;
-      var cursorR = 185 * sc;
-      var activeCursor = hasCursorInput && (time - lastCursorMoveTime < 5.0);
-
       for (var i = 0; i < codeLinesLayout.length; i++) {
         var ln = codeLinesLayout[i];
-        var dHub = Math.hypot(ln.midX - webHubX, ln.y - webHubY);
-        var dSp = Math.hypot(ln.midX - spider.x, ln.y - spider.y);
-        var dCu = activeCursor ? Math.hypot(ln.midX - cursorX, ln.y - cursorY) : 9999;
+        var dxS = ln.midX - spider.x;
+        var dyS = ln.y - spider.y;
+        var gSp = (Math.abs(dxS) < spiderR && Math.abs(dyS) < spiderR)
+          ? smoothstep(spiderR, 30, Math.hypot(dxS, dyS)) * 0.42
+          : 0;
 
-        var gHub = smoothstep(hubR, 40, dHub) * 0.62;
-        var gSp = smoothstep(spiderR, 30, dSp) * 0.42;
-        var gCu = smoothstep(cursorR, 20, dCu) * 0.35;
-        var glow = clamp(Math.max(gHub, Math.max(gSp, gCu)), 0, 1);
+        var gCu = 0;
+        if (activeCursor) {
+          var dxC = ln.midX - cursorX;
+          var dyC = ln.y - cursorY;
+          if (Math.abs(dxC) < cursorR && Math.abs(dyC) < cursorR) {
+            gCu = smoothstep(cursorR, 20, Math.hypot(dxC, dyC)) * 0.35;
+          }
+        }
 
-        var baseCol = ln.hasStr ? activePal.codeStr : activePal.codeBase;
+        var dynGlow = Math.max(gSp, gCu);
+        if (dynGlow <= ln.gHub + 0.025) continue;
+
+        var extra = clamp((dynGlow - ln.gHub) * (0.60 + 0.50 * intens), 0.02, 0.52);
         var litCol = ln.hasStr ? activePal.codeStr : activePal.codeLit;
-        var cr = lerp(baseCol[0], litCol[0], glow);
-        var cg = lerp(baseCol[1], litCol[1], glow);
-        var cb = lerp(baseCol[2], litCol[2], glow);
-        var alpha = clamp((0.14 + glow * 0.44) * (0.55 + 0.55 * intens), 0.08, 0.64);
-
-        c.fillStyle = "rgba(" + Math.round(cr) + "," + Math.round(cg) + "," + Math.round(cb) + "," + alpha.toFixed(3) + ")";
+        c.fillStyle = "rgba(" + Math.round(litCol[0]) + "," + Math.round(litCol[1]) + "," + Math.round(litCol[2]) + "," + extra.toFixed(3) + ")";
         c.fillText(ln.text, ln.x, ln.y);
       }
 
@@ -1342,22 +1395,10 @@
     }
 
     function renderFrame() {
-      // Clear background with exact active bgColor
-      ctx.fillStyle = rgbStr(activeBgRgb);
-      ctx.fillRect(0, 0, width, height);
-
       // Clear quarter-res phosphor bloom buffer
       glowCtx.clearRect(0, 0, glowCanvas.width, glowCanvas.height);
 
-      // Subtle atmospheric dark radial gradient around web hub
-      var bgAura = ctx.createRadialGradient(webHubX, webHubY, 20, webHubX, webHubY, Math.max(width, height) * 0.62);
-      bgAura.addColorStop(0.0, rgbaStr(activePal.codeBase, 0.13 * state.intensity));
-      bgAura.addColorStop(0.55, rgbaStr(activePal.codeBase, 0.04 * state.intensity));
-      bgAura.addColorStop(1.0, "rgba(0,0,0,0)");
-      ctx.fillStyle = bgAura;
-      ctx.fillRect(0, 0, width, height);
-
-      // 1. Live Monospace Code Background (with local spider/hub/cursor illumination)
+      // 1. Live Monospace Code Background (blits cached static backdrop + local spider/cursor illumination)
       drawCodeBackdrop(ctx);
 
       // 2. Interactive Spring-Physics Radial Spider Web + ASCII Intersection Nodes
@@ -1416,6 +1457,9 @@
       var colRate = 1.0 - Math.exp(-dt * 10.0);
 
       var prevCodeR = activePal.codeBase[0];
+      var prevBgR = activeBgRgb[0];
+      var prevBgG = activeBgRgb[1];
+      var prevBgB = activeBgRgb[2];
       lerpRgb(activePal.spider, activePal.spider, targetPal.spider, colRate);
       lerpRgb(activePal.spiderCore, activePal.spiderCore, targetPal.spiderCore, colRate);
       lerpRgb(activePal.spiderDark, activePal.spiderDark, targetPal.spiderDark, colRate);
@@ -1427,8 +1471,9 @@
       lerpRgb(activePal.codeStr, activePal.codeStr, targetPal.codeStr, colRate);
       lerpRgb(activeBgRgb, activeBgRgb, targetBgRgb, colRate);
 
-      // Rebuild offscreen code canvas smoothly if palette shifted significantly (throttled ~12Hz during color drag)
-      if (codeLayerDirty || (Math.abs(activePal.codeBase[0] - prevCodeR) > 1.2 && time - lastCodeRebuildTime > 0.09)) {
+      // Rebuild offscreen code canvas smoothly if palette or bg shifted significantly (throttled ~12Hz during color drag)
+      var bgDelta = Math.abs(activeBgRgb[0] - prevBgR) + Math.abs(activeBgRgb[1] - prevBgG) + Math.abs(activeBgRgb[2] - prevBgB);
+      if (codeLayerDirty || ((Math.abs(activePal.codeBase[0] - prevCodeR) > 1.0 || bgDelta > 1.2) && time - lastCodeRebuildTime > 0.08)) {
         rebuildCodeLayers();
       }
 
@@ -1455,15 +1500,40 @@
       renderFrame();
     }
 
+    function scheduleNextFrame(frameStartTs) {
+      if (state.paused) return;
+      var cap = state.targetFps;
+      if (cap > 0 && cap <= 45) {
+        var intervalMs = 1000.0 / cap;
+        var elapsed = (window.performance ? performance.now() : Date.now()) - frameStartTs;
+        var waitMs = Math.max(4, Math.floor(intervalMs - elapsed - 3));
+        fpsTimerId = window.setTimeout(function () {
+          fpsTimerId = 0;
+          if (!state.paused) {
+            rafId = window.requestAnimationFrame(frameLoop);
+          }
+        }, waitMs);
+      } else {
+        rafId = window.requestAnimationFrame(frameLoop);
+      }
+    }
+
     function frameLoop(ts) {
+      rafId = 0;
       if (state.paused) {
-        rafId = 0;
         return;
       }
+      var cap = state.targetFps;
+      if (cap > 45 && lastDrawTs > 0 && (ts - lastDrawTs) < (1000.0 / cap) - 1.5) {
+        rafId = window.requestAnimationFrame(frameLoop);
+        return;
+      }
+      lastDrawTs = ts;
+
       if (!lastFrameTs) lastFrameTs = ts;
       var rawDt = (ts - lastFrameTs) * 0.001;
       lastFrameTs = ts;
-      var dt = clamp(rawDt, 0.001, 0.05);
+      var dt = clamp(rawDt, 0.001, 0.085);
 
       if (rawDt > 0.0005 && rawDt < 0.5) {
         fpsAccum += rawDt;
@@ -1476,12 +1546,13 @@
       }
 
       step(dt);
-      rafId = window.requestAnimationFrame(frameLoop);
+      scheduleNextFrame(ts);
     }
 
     function startLoop() {
-      if (!rafId && !state.paused) {
+      if (!rafId && !fpsTimerId && !state.paused) {
         lastFrameTs = 0;
+        lastDrawTs = 0;
         rafId = window.requestAnimationFrame(frameLoop);
       }
     }
@@ -1490,6 +1561,10 @@
       if (rafId) {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
+      }
+      if (fpsTimerId) {
+        window.clearTimeout(fpsTimerId);
+        fpsTimerId = 0;
       }
     }
 
@@ -1563,12 +1638,14 @@
       if (hex === "" || hex === null || hex === undefined) {
         state.bgColor = "";
         syncBgDom();
+        codeLayerDirty = true;
         return true;
       }
       var norm = normalizeHex(hex);
       if (!norm) return false;
       state.bgColor = norm;
       syncBgDom();
+      codeLayerDirty = true;
       return true;
     }
 
@@ -1576,6 +1653,7 @@
       var s = Number(val);
       if (!isFinite(s)) return false;
       state.scale = clamp(s, 0.75, 1.25);
+      codeLayerDirty = true;
       return true;
     }
 
@@ -1592,6 +1670,7 @@
       var v = Number(val);
       if (!isFinite(v)) return false;
       state.intensity = clamp(v, 0.2, 1.5);
+      codeLayerDirty = true;
       return true;
     }
 
@@ -1601,6 +1680,21 @@
       state.paused = next;
       if (state.paused) stopLoop();
       else startLoop();
+    }
+
+    function setTargetFps(fps) {
+      var n = Number(fps);
+      if (!isFinite(n) || n <= 0) n = 0;
+      else n = clamp(Math.round(n), 5, 240);
+      if (state.targetFps === n) return true;
+      state.targetFps = n;
+      if (!state.paused && fpsTimerId) {
+        window.clearTimeout(fpsTimerId);
+        fpsTimerId = 0;
+        lastDrawTs = 0;
+        rafId = window.requestAnimationFrame(frameLoop);
+      }
+      return true;
     }
 
     function triggerGlitch(intensity) {
@@ -1642,6 +1736,7 @@
         retro: state.retro,
         intensity: state.intensity,
         paused: state.paused,
+        targetFps: state.targetFps,
         fps: state.fps,
         spiderX: Number((spider.x / Math.max(1, width)).toFixed(4)),
         spiderY: Number((spider.y / Math.max(1, height)).toFixed(4)),
@@ -1659,6 +1754,7 @@
       setRetro: setRetro,
       setIntensity: setIntensity,
       setPaused: setPaused,
+      setTargetFps: setTargetFps,
       triggerGlitch: triggerGlitch,
       triggerBlink: triggerBlink,
       triggerRage: triggerRage,

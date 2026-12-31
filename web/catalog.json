@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogVersion": 2,
+  "catalogVersion": 3,
   "name": "ASCII Wallpaper Hub",
   "repo": "exxes44/ASCII-Wallpapers-Hub",
   "branch": "main",
@@ -21,7 +21,7 @@
       "defaultTheme": "crimson",
       "title": "Алый Глаз",
       "subtitle": "Слежение · Рептилоид · Ярость",
-      "version": 2,
+      "version": 3,
       "files": [
         "index.html",
         "style.css",
@@ -37,7 +37,7 @@
       "defaultTheme": "toxic",
       "title": "ASCII Паук",
       "subtitle": "Паутина · IK-лапки · Код",
-      "version": 1,
+      "version": 2,
       "files": [
         "spider.html",
         "spider.css",
